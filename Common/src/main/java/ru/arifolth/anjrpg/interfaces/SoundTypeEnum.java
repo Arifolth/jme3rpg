@@ -36,7 +36,7 @@ public enum SoundTypeEnum implements AudioType {
         @Override
         public void init() {
             createAudioNode(this,
-                    "Sounds/ambient/wind/wind-blowing-trees-in-woods-ivo-vicic-1-02-49.ogg",
+                    "Sounds/ambient/wind/73712__akacie__autumn-forest-wind.ogg",
                     stream,
                     looping,
                     positional,
@@ -54,7 +54,7 @@ public enum SoundTypeEnum implements AudioType {
         @Override
         public void init() {
             createAudioNode(this,
-                    "Sounds/ambient/wind/wind-blowing-trees-in-woods-ivo-vicic-1-02-49.ogg",
+                    "Sounds/ambient/wind/73712__akacie__autumn-forest-wind.ogg",
                     stream,
                     looping,
                     positional,
@@ -72,7 +72,7 @@ public enum SoundTypeEnum implements AudioType {
         @Override
         public void init() {
             createAudioNode(this,
-                    "Sounds/ambient/rain/heavy-rain-shower-ftus-1-00-59.ogg",
+                    "Sounds/ambient/rain/337791__miradeshazer__city-pouring-rain.ogg",
                     stream,
                     looping,
                     positional,
