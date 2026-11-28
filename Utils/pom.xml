@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
+
+    <modelVersion>4.0.0</modelVersion>
+
+    <artifactId>Utils</artifactId>
+    <packaging>jar</packaging>
+
+    <name>Utils</name>
+    <description>Standalone command line utilities for anjrpg.</description>
+
+    <parent>
+        <groupId>ru.arifolth.game</groupId>
+        <artifactId>Libraries</artifactId>
+        <version>1.0-SNAPSHOT</version>
+        <relativePath>../Libraries/pom.xml</relativePath>
+    </parent>
+
+    <build>
+        <finalName>Utils</finalName>
+
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.6.0</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <!-- The engine and JUnit dependencies are inherited from the
+                                 Libraries parent; only the runtime bits the standalone
+                                 converter needs are shaded into the executable jar. -->
+                            <artifactSet>
+                                <includes>
+                                    <include>org.jmonkeyengine:jme3-core</include>
+                                    <include>org.jmonkeyengine:jme3-plugins</include>
+                                    <include>org.jmonkeyengine:jme3-plugins-json</include>
+                                    <include>org.jmonkeyengine:jme3-plugins-json-gson</include>
+                                    <include>org.jmonkeyengine:jme3-desktop</include>
+                                    <include>com.google.code.gson:gson</include>
+                                </includes>
+                            </artifactSet>
+                            <transformers>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>ru.arifolth.anjrpg.utils.ModelConverterCli</mainClass>
+                                </transformer>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                            </transformers>
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.1.0</version>
+                <configuration>
+                    <mainClass>ru.arifolth.anjrpg.utils.ModelConverterCli</mainClass>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+    <url>https://github.com/Arifolth/jme3rpg</url>
+
+</project>

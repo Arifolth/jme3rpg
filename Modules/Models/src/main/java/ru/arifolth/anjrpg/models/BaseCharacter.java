@@ -67,7 +67,7 @@ public abstract class BaseCharacter implements CharacterInterface {
         // The CharacterControl offers extra settings for
         // size, stepheight, jumping, falling, and gravity.
         // We also put the characterControl in its starting position.
-        CapsuleCollisionShape capsuleShape = new CapsuleCollisionShape(1.5f, 6f, 1);
+        CapsuleCollisionShape capsuleShape = new CapsuleCollisionShape(Constants.CAPSULE_RADIUS, Constants.CAPSULE_HEIGHT, 1);
         characterControl = new CharacterControl(capsuleShape, 0.8f);
         setUpDefaultPhysics();
         addPhysixControl();

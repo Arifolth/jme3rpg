@@ -18,9 +18,6 @@
 
 package ru.arifolth.anjrpg.models;
 
-import com.jme3.animation.AnimChannel;
-import com.jme3.animation.AnimControl;
-import com.jme3.animation.LoopMode;
 import com.jme3.app.SimpleApplication;
 import com.jme3.math.*;
 import com.jme3.renderer.Camera;
@@ -45,8 +42,10 @@ import java.util.logging.Logger;
 public class PlayerCharacter extends AnimatedCharacter {
     final private static Logger LOGGER = Logger.getLogger(PlayerCharacter.class.getName());
 
-    public static final String PLAYER_CHARACTER_MODEL = "Models/Ninja/Ninja.j3o";
-    protected final AnimationDelegateInterface animationDelegate = new AnimationDelegate(this);
+    public static final String PLAYER_CHARACTER_MODEL = "Models/Characters/stechhelmkn/Meshy_AI_stechhelm_knight_remesh_20261123_animated_mixamo_All_animation_202.j3o";
+    // concrete type: the delegate also exposes clip state queries (isPlaying)
+    // that the character logic needs but that do not belong to the interface
+    protected final AnimationDelegate animationDelegate = new AnimationDelegate(this);
     private final float walkingRange;
     protected float shootDelay;
     protected float shootRate;
@@ -58,7 +57,6 @@ public class PlayerCharacter extends AnimatedCharacter {
         jumping = false, jump_pressed = false, attack_pressed = false;
     private Vector3f walkDirection = Constants.ZERO_VECTOR3F;
     private float airTime = 0;
-    private float actionTime = 0;
     private Camera cam;
     private static final float MAX_DAMAGED_TIME = Constants.SHOOT_DELAY;
     private float playerDamaged = 0f;
@@ -67,6 +65,12 @@ public class PlayerCharacter extends AnimatedCharacter {
     protected float firingRange;
     protected boolean dead = false;
     protected boolean initializing = true;
+
+    // one-shot combat animation tracking, replaces the legacy AnimChannel
+    // name checks (a finished clip no longer stays on an AnimComposer layer)
+    private boolean attackAnimationPlayed = false;
+    private boolean blockAnimationPlayed = false;
+    protected boolean deathAnimationProcessed = false;
     private final CharacterStats stats;
 
     private Map.Entry<Iterator<CharacterInterface>, CharacterInterface> lockedOnCharacter = null;
@@ -84,6 +88,18 @@ public class PlayerCharacter extends AnimatedCharacter {
     }
 
     @Override
+    protected void initializeCharacterModel() {
+        super.initializeCharacterModel();
+
+        // The Mixamo knight model faces its local +Z, while the physics
+        // CharacterControl points the node +Z along the view direction which
+        // trails the movement direction (setViewDirection(walkDirection.negate())).
+        // Rotate the model so the player visually walks forward, like the
+        // ninja (initial facing NEGATIVE_UNIT_Z) did before.
+        characterModel.rotate(0, FastMath.PI, 0);
+    }
+
+    @Override
     public void initializeModelLod() {
         //NO LODs FOR THE MODELS, TOO AGGRESSIVE
     }
@@ -93,7 +109,9 @@ public class PlayerCharacter extends AnimatedCharacter {
     }
 
     public void block() {
-        animationDelegate.blockAnimation();
+        // RMB down: the upper-body state machine starts the parry one-shot
+        // and engages the held block for as long as the button stays down
+        animationDelegate.blockPressed();
 
         playSound(getSwordSwingNode());
     }
@@ -170,38 +188,6 @@ public class PlayerCharacter extends AnimatedCharacter {
         }
     }
 
-    @Override
-    public void onAnimCycleDone(AnimControl ctrl, AnimChannel ch, String name) {
-        if(name.equals(AnimConstants.ATTACK) && attacking && !attack_pressed) {
-            if (!ch.getAnimationName().equals(AnimConstants.IDLE)) {
-                ch.setAnim(AnimConstants.IDLE, 0f);
-                ch.setLoopMode(LoopMode.Loop);
-                ch.setSpeed(1f);
-                setAttacking(false);
-            }
-        } else if(name.equals(AnimConstants.BLOCK) && blocking && !block_pressed) {
-            if (!ch.getAnimationName().equals(AnimConstants.IDLE)) {
-                ch.setAnim(AnimConstants.IDLE, 0f);
-                ch.setLoopMode(LoopMode.Loop);
-                ch.setSpeed(1f);
-                setBlocking(false);
-            }
-        } else if(name.equals(AnimConstants.JUMP)) {
-            setJump_pressed(false);
-        } else if (name.equals(AnimConstants.DEATH)) {
-            if (ch.getAnimationName().equals(AnimConstants.DEATH)) {
-                ch.setAnim(AnimConstants.DEATH, 0f);
-                ch.setLoopMode(LoopMode.Loop);
-                ch.setSpeed(0f);
-                setActionTime(getAttackChannel().getAnimMaxTime());
-            }
-
-            gameLogicCore.getApp().enqueue(() -> {
-                gameLogicCore.getRootNode().detachChild(this.getNode());
-            });
-        }
-    }
-
     /**
      * This is the main event loop--walking happens here.
      * We check in which direction the playerControl is walking by interpreting
@@ -211,8 +197,25 @@ public class PlayerCharacter extends AnimatedCharacter {
      */
     @Override
     public void update(float k) {
-        if(dead)
+        // drive the animation crossfades / upper-body state machine first:
+        // this runs from simpleUpdate, i.e. before the scene graph control
+        // updates (AnimComposer) of the same frame
+        animationDelegate.update(k);
+
+        if(dead) {
+            // Legacy onAnimCycleDone(DEATH): once the death clip is over, the
+            // corpse keeps the final pose (a finished non-loop action stays
+            // where it stopped) and the node is released from the scene
+            if (!deathAnimationProcessed && !animationDelegate.isPlaying(AnimConstants.DEATH)) {
+                deathAnimationProcessed = true;
+
+                gameLogicCore.getApp().enqueue(() -> {
+                    gameLogicCore.getRootNode().detachChild(this.getNode());
+                });
+            }
+
             return;
+        }
 
         barsUpdate(k);
 
@@ -314,19 +317,18 @@ public class PlayerCharacter extends AnimatedCharacter {
         if(this.isJumping()) {
             LOGGER.log(Level.INFO, "JUMP PRESSED");
 
-            if (this.getCharacterControl().onGround() && !this.getAnimationChannel().getAnimationName().equals(AnimConstants.JUMP)) {
+            if (this.getCharacterControl().onGround() && !animationDelegate.isPlaying(AnimConstants.JUMP)) {
                 LOGGER.log(Level.INFO, "JUMP ANIMATION");
 
-                this.getAttackChannel().setAnim("JumpNoHeight");
-                this.getAttackChannel().setSpeed(1f);
-                this.getAttackChannel().setLoopMode(LoopMode.DontLoop);
-
-                this.getAnimationChannel().setAnim(AnimConstants.JUMP);
-                this.getAnimationChannel().setSpeed(1f);
-                this.getAnimationChannel().setLoopMode(LoopMode.DontLoop);
+                // JUMP plays once on the default layer and is dropped from it
+                // when finished (legacy: HighJump + JumpNoHeight channels)
+                animationDelegate.jumpAnimation();
             }
 
-            if (this.getAnimationChannel().getAnimationName().equals(AnimConstants.JUMP)) {
+            // Legacy implementation kept calling jump() while the channel
+            // stayed on the jump clip (a finished DontLoop clip kept its name),
+            // so drive the jump physics until the air time runs out as well
+            if (this.getAirTime() <= 1f) {
                 LOGGER.log(Level.INFO, "JUMPING");
                 staminaBar.consumeStamina(Constants.STAMINA_CONSUMPTION_JUMP);
                 characterControl.getControllerId().setJumpSpeed(15f);
@@ -344,6 +346,11 @@ public class PlayerCharacter extends AnimatedCharacter {
 
                 LOGGER.log(Level.INFO, "IN AIR: " + k);
             }
+        }
+
+        // Legacy onAnimCycleDone(JUMP): when the jump clip finished, drop the key state
+        if (this.isJump_pressed() && this.getAirTime() > 0f && !animationDelegate.isPlaying(AnimConstants.JUMP)) {
+            this.setJump_pressed(false);
         }
 
         if(this.getCharacterControl().onGround() && jumpCooldown > 0)
@@ -367,24 +374,32 @@ public class PlayerCharacter extends AnimatedCharacter {
             this.getPlayerStepsNode(false).pause();
         }
 
-        if (this.getActionTime() > 0) {
-            this.setActionTime(this.getActionTime() - k);
-        }
-
+        // Combat animations: one parry per RMB press, one swing per LMB
+        // press. The upper-body state machine (AnimationChannelController)
+        // owns the pacing from here: parry and attack always play to
+        // completion, the block holds while RMB is held - including while
+        // an attack swing finishes, and attack works while blocking.
         if (this.isBlocking()) {
-            if (this.getActionTime() <= 0 && !this.getAttackChannel().getAnimationName().equals(AnimConstants.BLOCK)) {
+            if (!this.isBlockAnimationPlayed()) {
                 this.block();
+                this.setBlockAnimationPlayed(true);
             }
-            if (!this.isBlock_pressed() && this.getActionTime() <= 0) {
-                animationDelegate.stopAnimation();
+            if (!this.isBlock_pressed()) {
+                // RMB released: a held block fades out, a running parry
+                // still completes on its own
+                animationDelegate.blockReleased();
                 this.setBlocking(false);
             }
-        } else if (this.isAttacking()) {
-            if (this.getActionTime() <= 0 && !this.getAttackChannel().getAnimationName().equals(AnimConstants.ATTACK)) {
+        }
+
+        if (this.isAttacking()) {
+            if (!this.isAttackAnimationPlayed()) {
                 this.attack();
+                this.setAttackAnimationPlayed(true);
             }
-            if (!this.isAttack_pressed() && this.getActionTime() <= 0) {
-                animationDelegate.stopAnimation();
+            if (!this.isAttack_pressed()) {
+                // LMB released: the swing still completes, the upper layer
+                // then returns to block (RMB held) or locomotion
                 this.setAttacking(false);
             }
         }
@@ -517,6 +532,7 @@ public class PlayerCharacter extends AnimatedCharacter {
         });
 
         dead = false;
+        deathAnimationProcessed = false;
     }
 
     @Override
@@ -601,10 +617,6 @@ public class PlayerCharacter extends AnimatedCharacter {
         return airTime;
     }
 
-    public float getActionTime() {
-        return actionTime;
-    }
-
     public Camera getCam() {
         return cam;
     }
@@ -618,6 +630,10 @@ public class PlayerCharacter extends AnimatedCharacter {
     }
 
     public void setAttack_pressed(boolean attack_pressed) {
+        if (attack_pressed) {
+            // a fresh press may trigger a fresh swing
+            this.attackAnimationPlayed = false;
+        }
         this.attack_pressed = attack_pressed;
     }
 
@@ -642,6 +658,10 @@ public class PlayerCharacter extends AnimatedCharacter {
     }
 
     public void setBlock_pressed(boolean block_pressed) {
+        if (block_pressed) {
+            // a fresh press may trigger a fresh parry
+            this.blockAnimationPlayed = false;
+        }
         this.block_pressed = block_pressed;
     }
 
@@ -653,12 +673,24 @@ public class PlayerCharacter extends AnimatedCharacter {
         this.running = running;
     }
 
-    public void setActionTime(float actionTime) {
-        this.actionTime = actionTime;
-    }
-
     public void setAirTime(float airTime) {
         this.airTime = airTime;
+    }
+
+    public boolean isAttackAnimationPlayed() {
+        return attackAnimationPlayed;
+    }
+
+    public void setAttackAnimationPlayed(boolean attackAnimationPlayed) {
+        this.attackAnimationPlayed = attackAnimationPlayed;
+    }
+
+    public boolean isBlockAnimationPlayed() {
+        return blockAnimationPlayed;
+    }
+
+    public void setBlockAnimationPlayed(boolean blockAnimationPlayed) {
+        this.blockAnimationPlayed = blockAnimationPlayed;
     }
 
     @Override

@@ -1,0 +1,43 @@
+=========================================================
+3D MODEL ASSETS LICENSE
+=========================================================
+
+Copyright (c) 2026 Alexander Nilov (a.k.a. Arifolth).
+
+The following 3D model files (the "Models") are licensed under the 
+Creative Commons Attribution-ShareAlike 4.0 International License 
+(CC BY-SA 4.0).
+
+Models covered by this license:
+1. Meshy_AI_Boden_Knight_Sword_Upward_Low_Poly_20261125_texture.j3o
+2. Meshy_AI_jousting_targe_lowpoly_game_asset_20261126_texture.j3o
+3. Meshy_AI_stechhelm_knight_remesh_20261123_animated_mixamo_All_animation_202.j3o
+
+---------------------------------------------------------
+LICENSE TERMS
+---------------------------------------------------------
+You are free to:
+- Share: Copy and redistribute the material in any medium or format.
+- Adapt: Remix, transform, and build upon the material for any purpose, 
+  even commercially.
+
+Under the following terms:
+- Attribution: You must give appropriate credit, provide a link to 
+  the license, and indicate if changes were made. You may do so in 
+  any reasonable manner, but not in any way that suggests the licensor 
+  endorses you or your use.
+- ShareAlike: If you remix, transform, or build upon the material, 
+  you must distribute your contributions under the same license as 
+  the original.
+
+To view a copy of this license, visit:
+https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+---------------------------------------------------------
+ATTRIBUTION INSTRUCTIONS
+---------------------------------------------------------
+If you use these Models in your project, please include the 
+following text in your project's credits:
+
+"3D Models by Alexander Nilov (a.k.a. Arifolth), licensed under CC BY-SA 4.0
+(https://creativecommons.org/licenses/by-sa/4.0/)."

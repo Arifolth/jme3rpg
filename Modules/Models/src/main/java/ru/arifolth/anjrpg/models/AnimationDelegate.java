@@ -18,11 +18,40 @@
 
 package ru.arifolth.anjrpg.models;
 
-import com.jme3.animation.LoopMode;
+import com.jme3.anim.AnimComposer;
 import ru.arifolth.anjrpg.interfaces.AnimationDelegateInterface;
+import ru.arifolth.anjrpg.models.anim.AnimationChannelController;
+import ru.arifolth.anjrpg.models.anim.AnimationTuning;
+import ru.arifolth.anjrpg.models.anim.LocomotionState;
 
+/**
+ * Facade over the {@link AnimationChannelController} that keeps the legacy
+ * {@link AnimationDelegateInterface} intact, so neither the combat code nor
+ * the NPC logic change (spec section 3.5: the existing animation-controller
+ * methods delegate to the new controller).
+ *
+ * <p>Mapping of the legacy calls:
+ * <ul>
+ * <li>{@link #idleAnimation()} / {@link #walkingAnimation()} -
+ * {@code setLocomotion(IDLE / WALK|RUN)}: full-body base layer, smoothly
+ * crossfaded (walking uses the RUN state while the character is running).</li>
+ * <li>{@link #attackAnimation()} - {@code requestAttack()}: one-shot on the
+ * masked upper layer.</li>
+ * <li>{@link #blockAnimation()} - NPC "blocked a hit" reaction: a one-shot
+ * parry that plays to completion. The player's held block uses
+ * {@link #blockPressed()} / {@link #blockReleased()}.</li>
+ * <li>{@link #stopAnimation()} - legacy alias of {@link #blockReleased()}.</li>
+ * <li>{@link #jumpAnimation()} / {@link #deathAnimation()} - full-body
+ * one-shots on the base layer (as before, not part of the interface).</li>
+ * </ul>
+ *
+ * <p>The controller is created lazily on the first use after the model (and
+ * its AnimComposer) has been initialized.
+ */
 public class AnimationDelegate implements AnimationDelegateInterface {
     private final PlayerCharacter playerCharacter;
+
+    private AnimationChannelController controller;
 
     public AnimationDelegate(PlayerCharacter playerCharacter) {
         this.playerCharacter = playerCharacter;
@@ -30,58 +59,149 @@ public class AnimationDelegate implements AnimationDelegateInterface {
 
     @Override
     public void attackAnimation() {
-        playerCharacter.getAttackChannel().setAnim(AnimConstants.ATTACK, 0.1f);
-        playerCharacter.getAttackChannel().setLoopMode(LoopMode.DontLoop);
-        playerCharacter.getAttackChannel().setSpeed(1f);
-        playerCharacter.setActionTime(playerCharacter.getAttackChannel().getAnimMaxTime());
+        AnimationChannelController c = controller();
+        if (c != null) {
+            c.requestAttack();
+        }
     }
 
+    /**
+     * Legacy release hook. The upper state machine decides what actually
+     * stops: a running parry/attack still completes, a held block fades out.
+     */
     @Override
     public void stopAnimation() {
-        playerCharacter.getAttackChannel().setAnim(AnimConstants.IDLE, 0f);
-        playerCharacter.getAttackChannel().setSpeed(1f);
+        blockReleased();
     }
 
     @Override
     public void idleAnimation() {
-        playerCharacter.getAnimationChannel().setLoopMode(LoopMode.Loop);
-        if (!playerCharacter.getAnimationChannel().getAnimationName().equals(AnimConstants.IDLE)) {
-            playerCharacter.getAnimationChannel().setAnim(AnimConstants.IDLE, 0f);
-            playerCharacter.getAnimationChannel().setSpeed(1f);
+        AnimationChannelController c = controller();
+        if (c != null) {
+            c.setLocomotion(LocomotionState.IDLE);
         }
     }
 
     @Override
     public void walkingAnimation() {
-        //set the walking animation
-        playerCharacter.getAnimationChannel().setLoopMode(LoopMode.Loop);
-        if (!playerCharacter.getAnimationChannel().getAnimationName().equals(AnimConstants.WALK)) {
-            playerCharacter.getAnimationChannel().setAnim(AnimConstants.WALK, 0.5f);
+        AnimationChannelController c = controller();
+        if (c != null) {
+            c.setLocomotion(playerCharacter.isRunning() ? LocomotionState.RUN : LocomotionState.WALK);
         }
-        if (playerCharacter.isRunning()) {
-            playerCharacter.getAnimationChannel().setSpeed(1.75f);
-        } else {
-            playerCharacter.getAnimationChannel().setSpeed(1f);
+    }
+
+    /**
+     * Player RMB down: starts the parry one-shot; if RMB is still held when
+     * it completes, the held block engages (see the state machine in
+     * AnimationChannelController, spec section 2.2).
+     */
+    public void blockPressed() {
+        AnimationChannelController c = controller();
+        if (c != null) {
+            c.onBlockPressed();
+        }
+    }
+
+    /**
+     * Player RMB up: a running parry still plays to completion, a held block
+     * fades out over upperFadeOut.
+     */
+    public void blockReleased() {
+        AnimationChannelController c = controller();
+        if (c != null) {
+            c.onBlockReleased();
+        }
+    }
+
+    /**
+     * NPC "blocked a hit" reaction: a parry one-shot without hold semantics.
+     */
+    @Override
+    public void blockAnimation() {
+        AnimationChannelController c = controller();
+        if (c != null) {
+            c.playParryOnce();
+        }
+    }
+
+    /**
+     * JUMP clip as a one-shot on the base layer (legacy: HighJump on the
+     * animation channel + JumpNoHeight on the attack channel). Not part of
+     * AnimationDelegateInterface, exposed for the character logic.
+     */
+    public void jumpAnimation() {
+        AnimationChannelController c = controller();
+        if (c != null) {
+            c.jumpAnimation();
         }
     }
 
     @Override
     public void deathAnimation() {
-        playerCharacter.getAnimationChannel().setLoopMode(LoopMode.DontLoop);
-        if (!playerCharacter.getAnimationChannel().getAnimationName().equals(AnimConstants.DEATH)) {
-            playerCharacter.getAnimationChannel().setAnim(AnimConstants.DEATH, 0.1f);
-            playerCharacter.getAnimationChannel().setSpeed(1f);
+        AnimationChannelController c = controller();
+        if (c != null) {
+            c.deathAnimation();
         }
     }
 
-    @Override
-    public void blockAnimation() {
-        //TODO: Show Blocking animation only in case attack is coming, do nothing otherwise
-        playerCharacter.getAttackChannel().setAnim(AnimConstants.BLOCK, 0.1f);
-        //TODO: ADD Blocking event
-        playerCharacter.getAttackChannel().setLoopMode(LoopMode.DontLoop);
-        playerCharacter.getAttackChannel().setSpeed(1f);
-        playerCharacter.getAttackChannel().setTime(playerCharacter.getAttackChannel().getAnimMaxTime() / 2);
-        playerCharacter.setActionTime(playerCharacter.getAttackChannel().getAnimMaxTime() / 2);
+    /**
+     * Frame update driving the crossfades and the upper-body state machine.
+     * Called from PlayerCharacter.update() - i.e. from simpleUpdate, which
+     * runs before the scene graph control updates in the same frame.
+     */
+    public void update(float tpf) {
+        AnimationChannelController c = controller();
+        if (c != null) {
+            c.update(tpf);
+        }
+    }
+
+    /**
+     * True while the named clip is the current action of one of the layers.
+     * Once a non-loop clip finishes it is dropped from its layer, so
+     * isPlaying() returns false exactly when onAnimCycleDone fired in the
+     * legacy implementation.
+     */
+    public boolean isPlaying(String clipName) {
+        AnimationChannelController c = controller();
+        return c != null && c.isPlaying(clipName);
+    }
+
+    /**
+     * @return true while a parry or block is engaged on the upper layer
+     *         (reporting hook; combat keeps using PlayerCharacter#isBlocking)
+     */
+    public boolean isBlockActive() {
+        AnimationChannelController c = controller();
+        return c != null && c.isBlockActive();
+    }
+
+    /**
+     * @return true while any upper-body action is active or fading out
+     */
+    public boolean isUpperActionActive() {
+        AnimationChannelController c = controller();
+        return c != null && c.isUpperActionActive();
+    }
+
+    /**
+     * Lazily creates the controller once the model (AnimComposer + armature)
+     * is available. Returns null before the character has been initialized -
+     * all facade calls then degrade to no-ops, exactly like before.
+     */
+    private AnimationChannelController controller() {
+        if (controller != null) {
+            return controller;
+        }
+        AnimComposer composer = playerCharacter.getAnimComposer();
+        if (composer == null) {
+            return null;
+        }
+        controller = AnimationChannelController.create(
+                composer,
+                playerCharacter.getSkinningControl() != null ? playerCharacter.getSkinningControl().getArmature() : null,
+                playerCharacter.getModel(),
+                AnimationTuning.load());
+        return controller;
     }
 }

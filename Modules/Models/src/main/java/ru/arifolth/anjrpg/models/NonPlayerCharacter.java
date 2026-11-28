@@ -18,10 +18,6 @@
 
 package ru.arifolth.anjrpg.models;
 
-import com.jme3.animation.AnimChannel;
-import com.jme3.animation.AnimControl;
-import com.jme3.animation.LoopMode;
-import com.jme3.animation.SkeletonControl;
 import com.jme3.math.FastMath;
 import com.jme3.math.Quaternion;
 import com.jme3.math.Vector3f;
@@ -67,14 +63,10 @@ public class NonPlayerCharacter extends PlayerCharacter {
         initBars();
     }
 
-    @Override
-    protected void initializeCharacterModel() {
-        super.initializeCharacterModel();
-        characterModel.rotate(0,3.14159f,0);
-        SkeletonControl skeletonControl = characterModel.getControl(SkeletonControl.class);
-        if(null != skeletonControl)
-            skeletonControl.setHardwareSkinningPreferred(true);
-    }
+    // no model rotation here: the physics view direction of an NPC points at
+    // its target (see turningTo below) and the Mixamo knight already faces
+    // its local +Z, so the NPC walks/faces the player out of the box
+    // (the legacy ninja with its NEGATIVE_UNIT_Z facing needed the extra PI)
 
     public void setPlayerCharacter(CharacterInterface playerCharacter) {
         this.playerCharacter = playerCharacter;
@@ -82,8 +74,23 @@ public class NonPlayerCharacter extends PlayerCharacter {
 
     @Override
     public void update(float tpf) {
-        if(isDead())
+        // drive the animation crossfades / upper-body state machine first:
+        // this runs from simpleUpdate, i.e. before the scene graph control
+        // updates (AnimComposer) of the same frame - without it the NPC
+        // locomotion fades stick at weight 0 and NPC one-shots never
+        // complete or fade out (the layering regression: only the player
+        // drove the delegate)
+        animationDelegate.update(tpf);
+
+        if(isDead()) {
+            // Legacy onAnimCycleDone: remove the corpse once the death clip
+            // is over (a finished non-loop clip is dropped from its layer)
+            if (!deathAnimationProcessed && !animationDelegate.isPlaying(AnimConstants.DEATH)) {
+                deathAnimationProcessed = true;
+                removeCharacter();
+            }
             return;
+        }
 
         if(playerCharacter.isDead()) {
             disengageIfNeeded();
@@ -216,19 +223,6 @@ public class NonPlayerCharacter extends PlayerCharacter {
     public void spawn() {
         Node enemies = gameLogicCore.getEnemies();
         enemies.attachChild(this.getNode());
-    }
-
-    @Override
-    public void onAnimCycleDone(AnimControl ctrl, AnimChannel ch, String name) {
-        if (isDead()) {
-            removeCharacter();
-        } else if(name.equals(AnimConstants.BLOCK) && isReady()) {
-            if (!ch.getAnimationName().equals(AnimConstants.IDLE)) {
-                ch.setAnim(AnimConstants.IDLE, 0f);
-                ch.setLoopMode(LoopMode.Loop);
-                ch.setSpeed(1f);
-            }
-        }
     }
 
     @Override

@@ -20,6 +20,7 @@ package ru.arifolth.anjrpg;
 
 import com.jme3.app.SimpleApplication;
 import com.jme3.asset.AssetManager;
+import com.jme3.light.LightProbe;
 import com.jme3.material.Material;
 import com.jme3.math.ColorRGBA;
 import com.jme3.math.Vector3f;
@@ -141,7 +142,6 @@ import java.util.logging.Logger;
 public class FilterManager implements FilterManagerInterface {
 
     private static final Logger LOGGER = Logger.getLogger(FilterManager.class.getName());
-
     private Node rootNode;
     private AssetManager assetManager;
     private LightScatteringFilter lsf;
@@ -737,8 +737,11 @@ public class FilterManager implements FilterManagerInterface {
         applyUpscalingConfiguration(true);
     }
 
+
     @Override
     public void initialize() {
+
+
         setupLightScatteringFilter();
 
         setupWaterFilter();

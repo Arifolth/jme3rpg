@@ -20,8 +20,11 @@ package ru.arifolth.anjrpg;
 
 import com.jme3.collision.CollisionResult;
 import com.jme3.collision.CollisionResults;
+import com.jme3.light.Light;
+import com.jme3.light.LightProbe;
 import com.jme3.math.*;
 import com.jme3.scene.Node;
+import com.jme3.scene.Spatial;
 import com.jme3.ui.Picture;
 import ru.arifolth.anjrpg.camera.DeathAwareCamera;
 import ru.arifolth.anjrpg.camera.EnhancedFreeFollowCamera;
@@ -63,6 +66,29 @@ public class InitializationDelegate implements InitializationDelegateInterface {
         NonPlayerCharacter nonPlayerCharacter = (NonPlayerCharacter) gameLogicCore.getCharacterFactory().createCharacter(NonPlayerCharacter.class);
         nonPlayerCharacter.setPlayerCharacter(gameLogicCore.getPlayerCharacter());
         gameLogicCore.getCharacterMap().put(nonPlayerCharacter.getNode(), nonPlayerCharacter);
+    }
+
+    void setupLightProbe() {
+        // 1. Load the probe. The j3o is only a carrier: the LightProbe itself
+        // (with both environment maps) is a light inside that node's light list.
+        Node probeNode = (Node) gameLogicCore.getAssetManager().loadModel("assets/Scenes/defaultProbe.j3o");
+        LightProbe probe = (LightProbe) probeNode.getLocalLightList().get(0);
+
+        // 2. Register the LIGHT on the ROOT node's light list. Lights only
+        // propagate DOWN the scene graph: attached to the player node, the
+        // probe could never reach the knight model (a SIBLING of the probe
+        // node), the NPCs or anything else outside that subtree. On the root
+        // node every PBR spatial in the scene inherits it.
+        gameLogicCore.getRootNode().addLight(probe);
+
+        // 3. Make the sphere of influence travel with the player. The world
+        // is procedurally generated and unbounded, so a statically placed
+        // probe is eventually left behind and PBR models go black (they only
+        // receive image-based lighting INSIDE the probe's area). The engine
+        // never moves a probe on its own - the follow control re-centers it
+        // on the player character node every frame.
+        probe.getArea().setRadius(Constants.LIGHT_PROBE_RADIUS);
+        gameLogicCore.getPlayerCharacter().getNode().addControl(new LightProbeFollowControl(probe));
     }
 
     void setupPlayer() {
@@ -159,6 +185,9 @@ public class InitializationDelegate implements InitializationDelegateInterface {
 
         Vector3f playerStartLoc = new Vector3f(hit.getContactPoint().x, hit.getContactPoint().y + Constants.MODEL_ADJUSTMENT, hit.getContactPoint().z);
         gameLogicCore.getPlayerCharacter().getCharacterControl().setPhysicsLocation(playerStartLoc);
+
+        //adjust model rendering location in the world
+        gameLogicCore.getPlayerCharacter().getCharacterModel().setLocalTranslation(0f,-9f,0f);
     }
 
     @Override

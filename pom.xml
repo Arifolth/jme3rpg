@@ -25,6 +25,7 @@
         <module>Assets</module>
         <module>Libraries</module>
         <module>Common</module>
+        <module>Utils</module>
         <module>Modules</module>
         <module>GameClient</module>
     </modules>

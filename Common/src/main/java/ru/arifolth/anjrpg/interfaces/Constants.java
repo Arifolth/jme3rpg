@@ -29,12 +29,23 @@ public class Constants {
 
     public static final float DAMAGE = 25f;
 
-    public static final int NPC_AMOUNT = 1;
+    public static final int NPC_AMOUNT = 0;
     public static final int NPC_LOCATION_RANGE = 250;
 
     public static final int WATER_LEVEL_HEIGHT = -70;
 
-    public static final int MODEL_ADJUSTMENT = 3;
+    // dimensions of the character physics capsule (see BaseCharacter),
+    // also used to scale/align the character model with the capsule
+    public static final float CAPSULE_HEIGHT = 12f;
+    public static final float MODEL_ADJUSTMENT = 6f;
+    public static final float CAPSULE_RADIUS = MODEL_ADJUSTMENT / 2f;
+
+    // Radius of the global LightProbe's area of effect. The probe travels
+    // with the player (see LightProbeFollowControl), so this is the distance
+    // FROM THE PLAYER within which PBR materials (the knight, NPCs, glTF
+    // props) receive image-based lighting - not a world size limit. Phong
+    // materials (terrain, trees, mushrooms) are not affected by the probe.
+    public static final float LIGHT_PROBE_RADIUS = 5000f;
 
     public static final float SOUND_VOLUME = 0.5f;
     public static final float MUSIC_VOLUME_MULTIPLIER = 0.225f;

@@ -103,6 +103,7 @@ public class GameLogicCore implements GameLogicCoreInterface {
         * */
         initializationDelegate.setupDamageIndicator();
         initializationDelegate.setupPlayer();
+        initializationDelegate.setupLightProbe();
         initializationDelegate.setupCamera();
 
         movementController.setUpKeys();

@@ -96,9 +96,9 @@ public class TestGltfLoading extends SimpleApplication {
         probeNode = (Node) assetManager.loadModel("assets/Scenes/defaultProbe.j3o");
         autoRotate.attachChild(probeNode);
 
-        Spatial knight = loadModel("assets/Models/Characters/stechhelmkn/Meshy_AI_stechhelm_knight_remesh_20261123_animated_mixamo_All_animation_20.glb", new Vector3f(0, -1.2f, 0), null);
-        Spatial shield  = loadModel("assets/Models/Characters/stechhelmkn/Meshy_AI_jousting_targe_lowpoly_game_asset_20261126_texture.glb", new Vector3f(0, 0, 0), new Vector3f(0.6f, 0.6f, 0.6f) );
-        Spatial sword  = loadModel("assets/Models/Characters/stechhelmkn/Meshy_AI_Boden_Knight_Sword_Upward_Low_Poly_20261125_texture.glb", new Vector3f(0, 0, 0), null);
+        Spatial knight = loadModel("assets/Models/Characters/stechhelmkn/Meshy_AI_stechhelm_knight_remesh_20261123_animated_mixamo_All_animation_202.j3o", new Vector3f(0, -1.2f, 0), null);
+        Spatial shield  = loadModel("assets/Models/Characters/stechhelmkn/Meshy_AI_jousting_targe_lowpoly_game_asset_20261126_texture.j3o", new Vector3f(0, 0, 0), new Vector3f(0.6f, 0.6f, 0.6f) );
+        Spatial sword  = loadModel("assets/Models/Characters/stechhelmkn/Meshy_AI_Boden_Knight_Sword_Upward_Low_Poly_20261125_texture.j3o", new Vector3f(0, 0, 0), null);
 
         for(Spatial spatial: assets)
             probeNode.attachChild(spatial);

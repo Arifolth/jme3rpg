@@ -18,72 +18,65 @@
 
 package ru.arifolth.anjrpg.models;
 
-import com.jme3.animation.AnimChannel;
-import com.jme3.animation.AnimControl;
-import com.jme3.animation.AnimEventListener;
-import com.jme3.animation.SkeletonControl;
+import com.jme3.anim.AnimComposer;
+import com.jme3.anim.SkinningControl;
 import com.jme3.audio.AudioNode;
-import com.jme3.material.Material;
-import com.jme3.math.ColorRGBA;
+import com.jme3.bounding.BoundingBox;
+import com.jme3.math.FastMath;
+import com.jme3.math.Quaternion;
 import com.jme3.renderer.queue.RenderQueue;
 import com.jme3.scene.Node;
-import com.jme3.scene.debug.SkeletonDebugger;
+import com.jme3.scene.Spatial;
+import com.jme3.scene.control.Control;
+import com.jme3.scene.debug.custom.ArmatureDebugAppState;
+import com.jme3.scene.plugins.gltf.GltfModelKey;
 import com.jme3.system.AppSettings;
-import com.jme3.util.mikktspace.MikktspaceTangentGenerator;
 import ru.arifolth.anjrpg.interfaces.Constants;
 import ru.arifolth.anjrpg.interfaces.Debug;
 import ru.arifolth.anjrpg.interfaces.SoundTypeEnum;
 
-/*
-*
-*  ninja.mesh
+import java.util.logging.Logger;
 
-    Found in: Samples/Media/models
-    Number of faces: 904
-    Number of vertices: 781
-    Author: Psionic, from the CharacterFX site.
-    Animations: Attack1 Attack2 Attack3 Backflip Block Climb Crouch Death1 Death2 HighJump Idle1 Idle2 Idle3 Jump JumpNoHeight Kick SideKick Spin Stealth Walk
-    Number of bones: 28
-    Initial facing vector: Vector3::NEGATIVE_UNIT_Z
-*/
-public abstract class AnimatedCharacter extends BaseCharacter implements AnimEventListener {
+/*
+ *  Character model: Meshy knight with sword and shield (Mixamo rig, GLB).
+ *
+ *  Joints: mixamorig:Hips, mixamorig:Spine, ... mixamorig:RightHand, etc.
+ *  The sword is attached to the right hand joint and the shield to the left
+ *  forearm joint with the offsets that were tuned in TestGltfLoading
+ *  (GameClient tests) - the attachment nodes live inside the scaled model
+ *  space, so weapons keep their relative position/size automatically.
+ */
+public abstract class AnimatedCharacter extends BaseCharacter {
+    final private static Logger LOGGER = Logger.getLogger(AnimatedCharacter.class.getName());
+
+    // Weapon models of the knight (loaded per character and attached to the
+    // armature, see attachWeapons())
+    public static final String SHIELD_MODEL = "Models/Characters/stechhelmkn/Meshy_AI_jousting_targe_lowpoly_game_asset_20261126_texture.j3o";
+    public static final String SWORD_MODEL = "Models/Characters/stechhelmkn/Meshy_AI_Boden_Knight_Sword_Upward_Low_Poly_20261125_texture.j3o";
+
     protected String model;
-    private AnimChannel animationChannel;
-    private AnimChannel attackChannel;
-    private AnimControl animationControl;
+    private AnimComposer animComposer;
+    private SkinningControl skinningControl;
 
     protected void initializeCharacterModel() {
-        /*
-        //export old mesh.xml model in 3.1 so AnimControl is preserved in 3.4
-        BinaryExporter exporter = new BinaryExporter();
-        //exporter.getCapsule(characterModel);
-        try {
-            exporter.save(characterModel, new File("C:\\tmp\\ANJRPG\\Models\\ninja\\ninja.j3o"));
-        } catch (IOException ex) {
-            ex.printStackTrace();
-        }
-        */
-        characterModel = gameLogicCore.getAssetManager().loadModel(model);
-        MikktspaceTangentGenerator.generate(characterModel);
-        //Material playerMaterial = new Material(assetManager, "Common/MatDefs/Misc/ShowNormals.j3md");
-        //characterModel.setMaterial(playerMaterial);
+        // GLTF loader - the same way as validated in TestGltfLoading
+        characterModel = gameLogicCore.getAssetManager().loadModel(new GltfModelKey(model));
         characterModel.setShadowMode(RenderQueue.ShadowMode.CastAndReceive);
-        //characterModel.setLocalScale(1f);
-        //characterModel.setLocalScale(0.055f);
-//        characterModel.setQueueBucket(RenderQueue.Bucket.Transparent);
 
-        //ninja collision sphere offset fix
-        //characterModel.move(0, -5f, 0); //sinbad
-        //characterModel.move(0, -4.6f, 0);
+        // The GLTF loader puts AnimComposer/SkinningControl on the scene root
+        // of the model, search for them recursively
+        skinningControl = findControl(characterModel, SkinningControl.class);
+        if (null != skinningControl) {
+            skinningControl.setHardwareSkinningPreferred(true);
+        }
+        animComposer = findControl(characterModel, AnimComposer.class);
+        if (null == animComposer) {
+            LOGGER.warning("No AnimComposer found in " + model + ", animations will not play!");
+        }
 
-        //http://jmonkeyengine.org/forum/topic/my-ninja-character-is-floating-after-i-replaced-oto-with-him/
-//        characterModel.setLocalTranslation(new Vector3f(0f, 150.0f, 0f));
-//        characterControl.setPhysicsLocation(characterModel.getLocalTranslation());
-        //characterModel.getLocalTranslation().subtractLocal(0f, 50.0f,0f); // model offset fix
+        fitModelToCharacterCapsule();
 
-        SkeletonControl skeletonControl = characterModel.getControl(SkeletonControl.class);
-        if(null != skeletonControl)
-            skeletonControl.setHardwareSkinningPreferred(true);
+        attachWeapons();
     }
 
     @Override
@@ -91,23 +84,90 @@ public abstract class AnimatedCharacter extends BaseCharacter implements AnimEve
         //NO LOD, override if necessary
     }
 
+    /**
+     * The knight GLB is exported in meters (~1.8 units tall) while the game
+     * world (terrain, vegetation, physics capsule) is built around the old
+     * ninja model of about CAPSULE_HEIGHT units. Scale the model to the
+     * capsule height and place its feet on the capsule bottom, the way
+     * MODEL_ADJUSTMENT positions the capsule above the terrain.
+     */
+    private void fitModelToCharacterCapsule() {
+        if (!(characterModel.getWorldBound() instanceof BoundingBox)) {
+            LOGGER.warning("No bounding box on " + model + ", model fit skipped");
+            return;
+        }
+
+        BoundingBox box = (BoundingBox) characterModel.getWorldBound();
+        float rawHeight = box.getYExtent() * 2f;
+        if (rawHeight <= 0f) {
+            return;
+        }
+
+        float scale = Constants.CAPSULE_HEIGHT / rawHeight;
+        // bind pose feet position (usually at/near the origin for Mixamo exports)
+        float scaledFeetY = (box.getCenter().y - box.getYExtent()) * scale;
+
+        characterModel.scale(scale);
+        // put the feet on the bottom of the physics capsule
+        characterModel.move(0f, -Constants.CAPSULE_HEIGHT / 2f - scaledFeetY, 0f);
+    }
+
+    /**
+     * Attach sword and shield to the armature joints with the offsets tuned
+     * in TestGltfLoading. The attachment nodes are children of the joints,
+     * so the weapons follow the hand/forearm motion during animations.
+     */
+    private void attachWeapons() {
+        if (null == skinningControl) {
+            return;
+        }
+
+        attachSword();
+        attachShield();
+    }
+
+    private void attachSword() {
+        Spatial sword = gameLogicCore.getAssetManager().loadModel(new GltfModelKey(SWORD_MODEL));
+        sword.setShadowMode(RenderQueue.ShadowMode.CastAndReceive);
+
+        sword.setLocalRotation(Quaternion.IDENTITY);
+        sword.setLocalTranslation(-0.060f, 0.34f, 0.0125f);
+
+        Node swordOffset = new Node("SwordOffset");
+        swordOffset.setLocalRotation(new Quaternion().fromAngles(0f, -0.75f, -FastMath.HALF_PI));
+        swordOffset.attachChild(sword);
+
+        skinningControl.getAttachmentsNode(AnimConstants.RIGHT_HAND_JOINT).attachChild(swordOffset);
+    }
+
+    private void attachShield() {
+        Spatial shield = gameLogicCore.getAssetManager().loadModel(new GltfModelKey(SHIELD_MODEL));
+        shield.setShadowMode(RenderQueue.ShadowMode.CastAndReceive);
+
+        // relative size of the shield as tuned in the standalone test
+        shield.scale(0.6f);
+        shield.setLocalRotation(Quaternion.IDENTITY);
+        shield.setLocalTranslation(-0.05f, -0.15f, 0.05f);
+
+        Node shieldOffset = new Node("ShieldOffset");
+        shieldOffset.setLocalRotation(new Quaternion().fromAngles(-FastMath.PI, 0f, 0f));
+        shieldOffset.attachChild(shield);
+
+        skinningControl.getAttachmentsNode(AnimConstants.LEFT_FOREARM_JOINT).attachChild(shieldOffset);
+    }
+
     @Override
     protected void initializeAnimation() {
-        animationControl = characterModel.getControl(AnimControl.class);
-        animationControl.addListener(this);
-        animationChannel = animationControl.createChannel();
-        animationChannel.setAnim("Idle3");
-        attackChannel = animationControl.createChannel();
-        attackChannel.setAnim("Idle3");
+        if (null == animComposer || null == skinningControl) {
+            return;
+        }
 
-        //add appropriate bones to an attack channels, so character could walk and attack simultaneously
-        //top layer - body, spine, shoulders, arms
-        attackChannel.addFromRootBone("Joint3");
-
-        //bottom layer - spine end, legs
-        animationChannel.addBone("Joint2");
-        animationChannel.addFromRootBone("Joint18");
-        animationChannel.addFromRootBone("Joint23");
+        // Layer setup (upper-body mask, blend layer) moved into
+        // AnimationChannelController, created lazily by the AnimationDelegate
+        // on first use. The controller adopts whatever runs on the base
+        // layer, so starting with the idle stance here is enough (loops by
+        // default).
+        animComposer.setCurrentAction(AnimConstants.IDLE);
     }
 
     @Override
@@ -115,21 +175,19 @@ public abstract class AnimatedCharacter extends BaseCharacter implements AnimEve
         AppSettings settings = gameLogicCore.getApp().getContext().getSettings();
         boolean debug = settings.getBoolean(Constants.DEBUG);
         if(debug) {
-            //debug skeleton
-            SkeletonDebugger skeletonDebug = new SkeletonDebugger("skeleton", animationControl.getSkeleton());
-            Material mat = new Material(gameLogicCore.getAssetManager(), "Common/MatDefs/Misc/Unshaded.j3md");
-            mat.getAdditionalRenderState().setWireframe(true);
-            mat.setColor("Color", ColorRGBA.Blue);
-            mat.getAdditionalRenderState().setDepthTest(false);
-            skeletonDebug.setMaterial(mat);
-            ((Node) characterModel).attachChild(skeletonDebug);
+            //debug armature - replaces the legacy SkeletonDebugger
+            ArmatureDebugAppState armatureDebugAppState = gameLogicCore.getApp().getStateManager().getState(ArmatureDebugAppState.class);
+            if (null == armatureDebugAppState) {
+                armatureDebugAppState = new ArmatureDebugAppState();
+                gameLogicCore.getApp().getStateManager().attach(armatureDebugAppState);
+            }
+            if (null != skinningControl) {
+                armatureDebugAppState.addArmatureFrom(skinningControl);
+            }
 
             Debug.showNodeAxes(gameLogicCore.getAssetManager(), this.getNode(), 5);
         }
     }
-
-    @Override
-    public void onAnimChange(AnimControl ctrl, AnimChannel ch, String name) {}
 
     @Override
     public void initializeSounds() {
@@ -181,12 +239,12 @@ public abstract class AnimatedCharacter extends BaseCharacter implements AnimEve
         return playerStepsNode;
     }
 
-    public AnimChannel getAnimationChannel() {
-        return animationChannel;
+    public AnimComposer getAnimComposer() {
+        return animComposer;
     }
 
-    public AnimChannel getAttackChannel() {
-        return attackChannel;
+    public SkinningControl getSkinningControl() {
+        return skinningControl;
     }
 
     public String getModel() {
@@ -195,5 +253,26 @@ public abstract class AnimatedCharacter extends BaseCharacter implements AnimEve
 
     public void setModel(String model) {
         this.model = model;
+    }
+
+    /**
+     * The GLTF loader may place the controls on an inner scene node of the
+     * model (the same helper as in TestGltfLoading).
+     */
+    private <T extends Control> T findControl(Spatial s, Class<T> controlClass) {
+        T ctrl = s.getControl(controlClass);
+        if (ctrl != null) {
+            return ctrl;
+        }
+        if (s instanceof Node) {
+            Node n = (Node) s;
+            for (Spatial spatial : n.getChildren()) {
+                ctrl = findControl(spatial, controlClass);
+                if (ctrl != null) {
+                    return ctrl;
+                }
+            }
+        }
+        return null;
     }
 }
