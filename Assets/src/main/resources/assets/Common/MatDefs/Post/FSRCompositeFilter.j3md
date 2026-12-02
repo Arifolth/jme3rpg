@@ -1,0 +1,19 @@
+MaterialDef FSR Composite Filter {
+
+  MaterialParameters {
+    Texture2D Texture
+    Int NumSamples
+  }
+
+  Technique {
+    VertexShader   GLSL330: Common/MatDefs/Post/fsr_composite.vert
+    FragmentShader GLSL330: Common/MatDefs/Post/fsr_composite.frag
+
+    RenderState {
+      DepthTest Off
+      DepthWrite Off
+      Blend Off
+      FaceCull Off
+    }
+  }
+}
