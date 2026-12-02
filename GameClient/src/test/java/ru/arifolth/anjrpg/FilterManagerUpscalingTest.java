@@ -32,6 +32,7 @@ import com.jme3.post.filters.TranslucentBucketFilter;
 import com.jme3.post.ssao.SSAOFilter;
 import com.jme3.renderer.Camera;
 import com.jme3.renderer.Caps;
+import com.jme3.renderer.Limits;
 import com.jme3.renderer.Renderer;
 import com.jme3.renderer.ViewPort;
 import com.jme3.scene.Node;
@@ -63,6 +64,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -242,11 +244,44 @@ public class FilterManagerUpscalingTest {
         return null;
     }
 
+    /**
+     * The limits of the stub renderer, modelled after a typical desktop
+     * OpenGL 4.x context (what jME's GLRenderer reports for the caps the
+     * tests advertise). Since jME 3.10.0-stable the RenderManager
+     * constructor eagerly clamps its light batch size against
+     * {@code Renderer.getLimits().get(Limits.FragmentUniformVectors)}, so a
+     * stub renderer must serve a NON-NULL limits map - unlike a real
+     * GLRenderer, a dynamic proxy falls back to null for it.
+     */
+    private static final EnumMap<Limits, Integer> RENDERER_LIMITS = createRendererLimits();
+
+    private static EnumMap<Limits, Integer> createRendererLimits() {
+        EnumMap<Limits, Integer> limits = new EnumMap<>(Limits.class);
+        limits.put(Limits.VertexTextureUnits, 32);
+        limits.put(Limits.FragmentTextureUnits, 32);
+        limits.put(Limits.FragmentUniformVectors, 1024);
+        limits.put(Limits.VertexUniformVectors, 1024);
+        limits.put(Limits.VertexAttributes, 16);
+        limits.put(Limits.TextureSize, 16384);
+        limits.put(Limits.CubemapSize, 16384);
+        limits.put(Limits.RenderBufferSize, 16384);
+        limits.put(Limits.FrameBufferAttachments, 8);
+        limits.put(Limits.FrameBufferMrtAttachments, 8);
+        limits.put(Limits.FrameBufferSamples, 8);
+        limits.put(Limits.ColorTextureSamples, 8);
+        limits.put(Limits.DepthTextureSamples, 8);
+        limits.put(Limits.TextureAnisotropy, 16);
+        return limits;
+    }
+
     private static Renderer newRenderer() {
         return proxy(Renderer.class, (p, method, args) -> {
             if ("getCaps".equals(method.getName())) {
                 return EnumSet.of(Caps.OpenGL32, Caps.OpenGL40, Caps.PackedFloatColorBuffer,
                         Caps.PackedFloatTexture, Caps.FrameBufferMultisample, Caps.FloatColorBufferRGBA);
+            }
+            if ("getLimits".equals(method.getName())) {
+                return RENDERER_LIMITS;
             }
             return defaultValue(method.getReturnType());
         });
