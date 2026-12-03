@@ -54,13 +54,13 @@ public class ANJRpg extends RolePlayingGame implements ANJRpgInterface {
 
     @Override
     public void start() {
-        if (settings == null) {
-            AppSettings loadedSettings = SettingsUtils.loadSettings();
-            if(loadedSettings == null)
-                return;
-            setSettings(loadedSettings);
+        AppSettings settings = SettingsUtils.loadSettings();
+        if(settings == null) {
+            settings = new AppSettings(true);
+            SettingsUtils.applyDefaultSettings(settings);
             SettingsUtils.saveSettings(settings);
         }
+        setSettings(settings);
         start(JmeContext.Type.Display, true);
     }
 

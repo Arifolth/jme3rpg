@@ -22,6 +22,7 @@ import com.jme3.asset.AssetManager;
 import com.jme3.bounding.BoundingVolume;
 import com.jme3.light.LightList;
 import com.jme3.material.Material;
+import com.jme3.material.TechniqueDef;
 import com.jme3.math.FastMath;
 import com.jme3.renderer.RenderManager;
 import com.jme3.scene.Geometry;
@@ -484,8 +485,9 @@ public class GpuGrassMaterial extends Material {
     }
 
     /**
-     * jME 3.9 render entry point. Renders the base terrain material first,
-     * then the grass layers for geometries inside the grass radius.
+     * Render entry point (Material.render(Geometry, LightList, RenderManager),
+     * jME 3.9+ signature). Renders the base terrain material first, then the
+     * grass layers for geometries inside the grass radius.
      */
     @Override
     public void render(Geometry geometry, LightList lights, RenderManager renderManager) {
@@ -509,6 +511,21 @@ public class GpuGrassMaterial extends Material {
             //grass respect shadows cast by trees, the player, houses, ...
             renderPostShadowPass(geometry, lights, renderManager);
             return;
+        }
+
+        //Main pass. jME 3.10 contract: RenderManager.renderGeometry() reads
+        //getActiveTechnique() on the geometry's material as soon as render()
+        //returns (its new maybeResizeLightBatch call). This wrapper usually
+        //renders ONLY baseMaterial and returns early (grass layers disabled,
+        //not yet initialized, or the patch is farther than GrassDistance from
+        //the player), which left its own technique unselected and crashed the
+        //renderer with an NPE on the first far patch - the water reflection
+        //pass renders the whole terrain, so it always hit one. Select the
+        //technique once here, up front, so no early return below can leave
+        //it null. (jME 3.9 never dereferenced the technique after render(),
+        //which is why the same code was harmless there.)
+        if (getActiveTechnique() == null) {
+            selectTechnique(TechniqueDef.DEFAULT_TECHNIQUE_NAME, renderManager);
         }
 
         //First, render the base material (the terrain itself)
@@ -551,14 +568,6 @@ public class GpuGrassMaterial extends Material {
         float distFromPlayer = bound.distanceToEdge(playerPositionVector);
         if (distFromPlayer >= grassDistance) {
             dbgSkippedDistance++;
-            return;
-        }
-
-        if (getActiveTechnique() == null) {
-            //no technique selected yet - the plain render below selects it;
-            //grass layers start on the next frame automatically
-            dbgSkippedNoTechnique++;
-            super.render(geometry, lights, renderManager);
             return;
         }
 
