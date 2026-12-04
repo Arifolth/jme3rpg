@@ -63,10 +63,17 @@ public class NonPlayerCharacter extends PlayerCharacter {
         initBars();
     }
 
-    // no model rotation here: the physics view direction of an NPC points at
-    // its target (see turningTo below) and the Mixamo knight already faces
-    // its local +Z, so the NPC walks/faces the player out of the box
-    // (the legacy ninja with its NEGATIVE_UNIT_Z facing needed the extra PI)
+    // The physics view direction of an NPC points at its target (see
+    // turningTo below) and walkForward() moves along it, so the Mixamo
+    // knight - facing its local +Z - already walks/faces the player out of
+    // the box (the legacy ninja with its NEGATIVE_UNIT_Z facing needed the
+    // extra PI). Cancel the player's half turn inherited from
+    // PlayerCharacter, otherwise the NPC walks with its back turned to the
+    // player.
+    @Override
+    protected void alignModelFacing() {
+        // no model rotation needed
+    }
 
     public void setPlayerCharacter(CharacterInterface playerCharacter) {
         this.playerCharacter = playerCharacter;

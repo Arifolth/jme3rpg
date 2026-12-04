@@ -91,11 +91,24 @@ public class PlayerCharacter extends AnimatedCharacter {
     protected void initializeCharacterModel() {
         super.initializeCharacterModel();
 
-        // The Mixamo knight model faces its local +Z, while the physics
-        // CharacterControl points the node +Z along the view direction which
-        // trails the movement direction (setViewDirection(walkDirection.negate())).
-        // Rotate the model so the player visually walks forward, like the
-        // ninja (initial facing NEGATIVE_UNIT_Z) did before.
+        alignModelFacing();
+    }
+
+    /**
+     * Turns the freshly loaded model so that its visual facing matches the
+     * movement direction: the Mixamo knight faces its local +Z, while the
+     * player's physics CharacterControl points the node +Z along the view
+     * direction which TRAILS the movement direction
+     * (setViewDirection(walkDirection.negate())), so the player model needs
+     * the extra half turn (the legacy ninja with its NEGATIVE_UNIT_Z facing
+     * did before).
+     *
+     * The NPC cancels this turn - its view direction (and walk direction,
+     * see turningTo/walkForward) points AT its target, so the +Z-facing
+     * model already faces it out of the box (see
+     * NonPlayerCharacter#alignModelFacing).
+     */
+    protected void alignModelFacing() {
         characterModel.rotate(0, FastMath.PI, 0);
     }
 

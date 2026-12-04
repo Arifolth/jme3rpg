@@ -187,7 +187,17 @@ public class InitializationDelegate implements InitializationDelegateInterface {
         gameLogicCore.getPlayerCharacter().getCharacterControl().setPhysicsLocation(playerStartLoc);
 
         //adjust model rendering location in the world
-        gameLogicCore.getPlayerCharacter().getCharacterModel().setLocalTranslation(0f,-9f,0f);
+        adjustModelRenderingLocation(gameLogicCore.getPlayerCharacter());
+    }
+
+    /**
+     * Drops the model below the capsule center so the (already scaled)
+     * knight stands on the ground: the same hand-tuned rendering offset for
+     * the player and the NPCs alike - without it the NPCs ride high above
+     * the terrain with their feet at the player's torso level.
+     */
+    private void adjustModelRenderingLocation(CharacterInterface character) {
+        character.getCharacterModel().setLocalTranslation(0f, Constants.MODEL_RENDERING_OFFSET_Y, 0f);
     }
 
     @Override
@@ -221,6 +231,10 @@ public class InitializationDelegate implements InitializationDelegateInterface {
                     Vector3f npcStartLoc = new Vector3f(hit.getContactPoint().x, hit.getContactPoint().y + Constants.MODEL_ADJUSTMENT, hit.getContactPoint().z);
 
                     character.getCharacterControl().setPhysicsLocation(npcStartLoc);
+
+                    //adjust model rendering location in the world - the
+                    //same offset the player gets
+                    adjustModelRenderingLocation(character);
                 }
             }
         }

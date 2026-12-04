@@ -29,7 +29,7 @@ public class Constants {
 
     public static final float DAMAGE = 25f;
 
-    public static final int NPC_AMOUNT = 0;
+    public static final int NPC_AMOUNT = 1;
     public static final int NPC_LOCATION_RANGE = 250;
 
     public static final int WATER_LEVEL_HEIGHT = -70;
@@ -39,6 +39,14 @@ public class Constants {
     public static final float CAPSULE_HEIGHT = 12f;
     public static final float MODEL_ADJUSTMENT = 6f;
     public static final float CAPSULE_RADIUS = MODEL_ADJUSTMENT / 2f;
+
+    // Vertical offset of the character model inside its physics capsule:
+    // while the capsule center floats MODEL_ADJUSTMENT above the terrain
+    // (see InitializationDelegate), the scaled model sits this far below the
+    // capsule center, so its feet rest on the ground. Hand-tuned for the
+    // stechhelm knight (the generic fit of fitModelToCharacterCapsule gets
+    // close, this lands the feet exactly).
+    public static final float MODEL_RENDERING_OFFSET_Y = -9f;
 
     // Radius of the global LightProbe's area of effect. The probe travels
     // with the player (see LightProbeFollowControl), so this is the distance
