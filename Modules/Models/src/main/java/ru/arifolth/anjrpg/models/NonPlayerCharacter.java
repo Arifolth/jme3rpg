@@ -301,11 +301,13 @@ public class NonPlayerCharacter extends PlayerCharacter {
 
     /**
      * Ends the live phase of the NPC and turns the corpse into a physics
-     * ragdoll that stays on the battlefield: the model (weapons included) is
-     * handed to the RagdollController and keeps rendering where it fell,
-     * while the character itself retires from the update/attack loops -
-     * the ragdoll is self-driving. A model without a skinned armature
-     * simply freezes in its final death pose instead.
+     * ragdoll that stays on the battlefield: the model is handed to the
+     * RagdollController and keeps rendering where it fell, while the
+     * character itself retires from the update/attack loops - the ragdoll
+     * is self-driving. Sword and shield detach at that moment as well
+     * and drop as separate weighted bodies (see RagdollController). A
+     * model without a skinned armature simply freezes in its final death
+     * pose instead.
      */
     private void becomeRagdoll() {
         this.getPlayerStepsNode(false).pause();

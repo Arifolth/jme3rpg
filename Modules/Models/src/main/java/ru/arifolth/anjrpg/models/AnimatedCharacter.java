@@ -63,6 +63,13 @@ public abstract class AnimatedCharacter extends BaseCharacter {
     // protected (not private) so test rigs (see VerifyRagdoll) can build
     // the model synthetically instead of loading it from an asset
     protected SkinningControl skinningControl;
+    // the sword/shield attachment subtrees (SwordOffset/ShieldOffset with
+    // the weapon model inside), set while they hang on the armature
+    // joints - the death ragdoll takes them OFF the bones (see
+    // RagdollController) so the weapons drop as separate weighted bodies
+    // instead of riding the corpse
+    protected Spatial swordAttachment;
+    protected Spatial shieldAttachment;
     // the spatial that DIRECTLY carries the SkinningControl - the GLTF
     // loader may place it on an inner scene node, but controls like the
     // death ragdoll (see RagdollController) must be added exactly there
@@ -153,6 +160,7 @@ public abstract class AnimatedCharacter extends BaseCharacter {
         swordOffset.attachChild(sword);
 
         skinningControl.getAttachmentsNode(AnimConstants.RIGHT_HAND_JOINT).attachChild(swordOffset);
+        swordAttachment = swordOffset;
     }
 
     private void attachShield() {
@@ -173,6 +181,7 @@ public abstract class AnimatedCharacter extends BaseCharacter {
         shieldOffset.attachChild(shield);
 
         skinningControl.getAttachmentsNode(AnimConstants.LEFT_FOREARM_JOINT).attachChild(shieldOffset);
+        shieldAttachment = shieldOffset;
     }
 
     @Override
@@ -273,6 +282,25 @@ public abstract class AnimatedCharacter extends BaseCharacter {
      */
     public Spatial getSkinningSpatial() {
         return skinningSpatial;
+    }
+
+    /**
+     * The subtree that hangs the sword on the right-hand joint, or null if
+     * this character kind carries no sword. The death ragdoll detaches it
+     * from the bone (see RagdollController) so the sword drops as its own
+     * weighted body - null also means "already dropped".
+     */
+    public Spatial getSwordAttachment() {
+        return swordAttachment;
+    }
+
+    /**
+     * The subtree that hangs the shield on the left-forearm joint, or null
+     * if this character kind carries no shield - see
+     * {@link #getSwordAttachment()}.
+     */
+    public Spatial getShieldAttachment() {
+        return shieldAttachment;
     }
 
     protected void setSwordModel(String swordModel) {

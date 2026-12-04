@@ -131,17 +131,50 @@ public class Constants {
     // to the physics ragdoll: long enough for the collapse to build up
     // momentum, short enough that the ragdoll still finishes the fall. If
     // the clip ends earlier (or is missing), the takeover is immediate.
-    public static final float DEATH_RAGDOLL_DELAY = 0.35f;
-    // Strength of the killing-blow impulse applied to the ragdoll torso in
-    // the player -> NPC direction (impulse = mass * velocity change; the
-    // knight ragdoll totals roughly 8 mass units).
-    public static final float DEATH_RAGDOLL_KNOCKBACK_IMPULSE = 35f;
+    public static final float DEATH_RAGDOLL_DELAY = 1.85f;
+    // Speed the killing blow throws the whole corpse at: the torso
+    // impulse is this velocity times the ragdoll's TOTAL mass, so heavier
+    // NPC kinds (see NpcTemplate) are knocked just as far as light ones.
+    public static final float DEATH_RAGDOLL_KNOCKBACK_VELOCITY = 4f;
     // Upward share of the killing-blow impulse (0 = purely horizontal) - a
     // slight lift reads as the body being knocked off its feet.
     public static final float DEATH_RAGDOLL_KNOCKBACK_LIFT = 0.15f;
-    // Viscous damping ratio (0..1) of the corpse rigid bodies: keeps the
-    // ragdoll from jiggling forever after it has settled.
+    // Viscous damping ratio (0..1) of the corpse rigid bodies: bleeds off
+    // joint/limit shiver so the ragdoll settles instead of twitching.
     public static final float RAGDOLL_DAMPING = 0.7f;
+    // Ground behaviour of the corpse bodies: high friction stops the limbs
+    // from sliding/twitching on the terrain.
+    public static final float RAGDOLL_FRICTION = 1.2f;
+    // The engine keeps ragdoll bodies awake forever (PhysicsLink#postTick
+    // re-activates every body on every physics tick), and a weapon resting
+    // on kinematic hulls cannot fall asleep either - a settled battlefield
+    // would micro-jitter from solver noise for all eternity: after this
+    // many DYNAMIC seconds to fall and settle, the corpse is blended to a
+    // frozen (kinematic) pose and each at-rest dropped weapon turns
+    // kinematic in place. Frozen bodies cannot jitter.
+    public static final float RAGDOLL_FREEZE_DELAY = 3.5f;
+    // Length of that dynamic -> frozen blend (seconds).
+    public static final float RAGDOLL_FREEZE_BLEND = 0.4f;
+
+    // ===== weapons dropped by the dying character (see RagdollController) =====
+    // Weight of the sword / the shield once they became separate rigid
+    // bodies (the corpse totals ~34 mass units for comparison).
+    public static final float DEATH_DROP_SWORD_MASS = 4f;
+    public static final float DEATH_DROP_SHIELD_MASS = 6f;
+    // How the weapons leave the dying hand: tossed along the killing blow
+    // (or away in a random direction), lifted a little, tumbling as they
+    // fall. Ground friction of a dropped weapon (they should not skate
+    // away over the battlefield).
+    public static final float DEATH_DROP_VELOCITY = 2.5f;
+    public static final float DEATH_DROP_LIFT = 1.5f;
+    public static final float DEATH_DROP_TUMBLE = 1.5f;
+    public static final float WEAPON_FRICTION = 0.9f;
+    // The weapons spawn INSIDE the dying body's hulls and start as ghosts
+    // (no contact response): the ghost ends when something that is NOT
+    // the corpse itself lies within this many units straight below the
+    // weapon - it then still hangs above every settled corpse hull and
+    // can never switch its contact on inside one.
+    public static final float DEATH_DROP_GHOST_RAY = 3f;
 
     public static final float MAXIMUM_HEALTH = 100f;
     public static final float MAXIMUM_MANA = 100f;
