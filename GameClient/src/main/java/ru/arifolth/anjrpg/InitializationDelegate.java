@@ -18,6 +18,7 @@
 
 package ru.arifolth.anjrpg;
 
+import com.jme3.bullet.animation.DynamicAnimControl;
 import com.jme3.collision.CollisionResult;
 import com.jme3.collision.CollisionResults;
 import com.jme3.light.Light;
@@ -32,6 +33,8 @@ import ru.arifolth.anjrpg.interfaces.*;
 import ru.arifolth.anjrpg.models.NonPlayerCharacter;
 import ru.arifolth.anjrpg.models.PlayerCharacter;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -265,6 +268,21 @@ public class InitializationDelegate implements InitializationDelegateInterface {
         gameLogicCore.getApp().enqueue(() -> {
             gameLogicCore.getRootNode().detachChild(enemies);
         });
+        // Ragdolled corpses dropped out of the character map when they were
+        // handed to the physics (see NonPlayerCharacter#becomeRagdoll) -
+        // sweep their ragdolls off the scene graph so no physics stays
+        // behind when the world is torn down
+        List<DynamicAnimControl> ragdolls = new ArrayList<>();
+        enemies.depthFirstTraversal(spatial -> {
+            DynamicAnimControl ragdoll = spatial.getControl(DynamicAnimControl.class);
+            if (ragdoll != null) {
+                ragdolls.add(ragdoll);
+            }
+        });
+        for (DynamicAnimControl ragdoll : ragdolls) {
+            gameLogicCore.getBulletAppState().getPhysicsSpace().remove(ragdoll);
+            ragdoll.getSpatial().removeControl(ragdoll);
+        }
         for(CharacterInterface character: gameLogicCore.getCharacterMap().values()) {
             character.removeCharacter();
         }

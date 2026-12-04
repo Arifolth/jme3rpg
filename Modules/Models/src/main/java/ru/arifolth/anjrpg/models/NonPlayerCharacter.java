@@ -31,6 +31,7 @@ import ru.arifolth.anjrpg.interfaces.Constants;
 import ru.arifolth.anjrpg.interfaces.Debug;
 import ru.arifolth.anjrpg.interfaces.GameLogicCoreInterface;
 import ru.arifolth.anjrpg.models.bars.HealthBar;
+import ru.arifolth.anjrpg.models.templates.NpcTemplate;
 
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -44,16 +45,37 @@ public class NonPlayerCharacter extends PlayerCharacter {
     protected CharacterInterface playerCharacter;
     private boolean engagedInCombat = false;
 
+    // per-kind settings (body model, weapons, stats, adjustments, death
+    // behaviour), see NpcTemplate
+    private final NpcTemplate template;
+    private RagdollController ragdollController;
+    private float deathAnimationCountdown;
+
     public NonPlayerCharacter() {
+        this(NpcTemplate.REGULAR);
+    }
+
+    /**
+     * NPC kinds (regulars, elites, field bosses, bosses, neutral NPCs - see
+     * NpcTemplate) plug in through this constructor; the factory path above
+     * keeps spawning the default test NPC.
+     */
+    public NonPlayerCharacter(NpcTemplate template) {
         super();
+        this.template = template;
         this.setName(this.getClass().getName());
 
-        this.walkingRange = Constants.WALKING_RANGE;
-        this.firingRange = Constants.FIRING_RANGE;
-        this.walkSpeed = Constants.WALK_SPEED;
+        setModel(template.getModel());
+        setSwordModel(template.getSwordModel());
+        setShieldModel(template.getShieldModel());
 
-        this.turnRate = FastMath.QUARTER_PI / Constants.FIRING_RANGE;
+        this.walkingRange = template.getWalkingRange();
+        this.firingRange = template.getFiringRange();
+        this.walkSpeed = template.getWalkSpeed();
 
+        this.turnRate = FastMath.QUARTER_PI / template.getFiringRange();
+
+        this.stats = template.createStats();
     }
 
     @Override
@@ -90,11 +112,18 @@ public class NonPlayerCharacter extends PlayerCharacter {
         animationDelegate.update(tpf);
 
         if(isDead()) {
-            // Legacy onAnimCycleDone: remove the corpse once the death clip
-            // is over (a finished non-loop clip is dropped from its layer)
-            if (!deathAnimationProcessed && !animationDelegate.isPlaying(AnimConstants.DEATH)) {
-                deathAnimationProcessed = true;
-                removeCharacter();
+            // The death clip plays the collapse for DEATH_RAGDOLL_DELAY
+            // seconds (or to its end), then the corpse is handed to the
+            // physics ragdoll and STAYS on the battlefield - it used to be
+            // removed entirely at this point. The ragdoll drives itself from
+            // then on, see becomeRagdoll().
+            if (!deathAnimationProcessed) {
+                deathAnimationCountdown -= tpf;
+                if (deathAnimationCountdown <= 0f
+                        || !animationDelegate.isPlaying(AnimConstants.DEATH)) {
+                    deathAnimationProcessed = true;
+                    becomeRagdoll();
+                }
             }
             return;
         }
@@ -234,6 +263,11 @@ public class NonPlayerCharacter extends PlayerCharacter {
 
     @Override
     public void removeCharacter() {
+        if (ragdollController != null) {
+            ragdollController.dispose();
+            ragdollController = null;
+        }
+
         this.getNode().removeControl(characterControl);
         this.getNode().detachChild(characterModel);
 
@@ -255,8 +289,55 @@ public class NonPlayerCharacter extends PlayerCharacter {
 
         setDead(true);
 
+        // let the death clip build up the collapse for this long before the
+        // physics ragdoll takes over (see update above), so the fall keeps
+        // its momentum
+        deathAnimationCountdown = Constants.DEATH_RAGDOLL_DELAY;
+
         gameLogicCore.getEventBus().publish(
                 new NpcKilledEvent(this, characterControl.getPhysicsLocation())
         );
+    }
+
+    /**
+     * Ends the live phase of the NPC and turns the corpse into a physics
+     * ragdoll that stays on the battlefield: the model (weapons included) is
+     * handed to the RagdollController and keeps rendering where it fell,
+     * while the character itself retires from the update/attack loops -
+     * the ragdoll is self-driving. A model without a skinned armature
+     * simply freezes in its final death pose instead.
+     */
+    private void becomeRagdoll() {
+        this.getPlayerStepsNode(false).pause();
+
+        this.getHealthBar().destroy();
+
+        // the killing blow knocks the corpse away from the player: capture
+        // the direction before the physics capsule is retired
+        Vector3f blowDirection = null;
+        if (playerCharacter != null) {
+            blowDirection = characterControl.getPhysicsLocation()
+                    .subtract(playerCharacter.getCharacterControl().getPhysicsLocation());
+            blowDirection.setY(0f);
+            if (blowDirection.lengthSquared() > FastMath.ZERO_TOLERANCE) {
+                blowDirection.normalizeLocal();
+            } else {
+                blowDirection = null;
+            }
+        }
+
+        // retire from the game loops - the corpse needs no updates and no
+        // attacks any more; fresh NPCs spawn on the next world (re)start
+        gameLogicCore.getCharacterMap().remove(this.getNode());
+
+        // drop the kinematic capsule so the ragdoll does not collide with
+        // the (invisible) hull of the former character
+        this.getNode().removeControl(characterControl);
+        removePhysixControl();
+
+        if (template.isRagdollOnDeath()) {
+            ragdollController = new RagdollController(gameLogicCore);
+            ragdollController.activate(this, blowDirection);
+        }
     }
 }

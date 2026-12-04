@@ -71,7 +71,9 @@ public class PlayerCharacter extends AnimatedCharacter {
     private boolean attackAnimationPlayed = false;
     private boolean blockAnimationPlayed = false;
     protected boolean deathAnimationProcessed = false;
-    private final CharacterStats stats;
+    // non-final so NPC kinds (see NpcTemplate) can install their own stats
+    // after super() built the player defaults
+    protected CharacterStats stats;
 
     private Map.Entry<Iterator<CharacterInterface>, CharacterInterface> lockedOnCharacter = null;
 

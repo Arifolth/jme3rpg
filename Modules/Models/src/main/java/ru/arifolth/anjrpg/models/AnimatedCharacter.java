@@ -49,14 +49,24 @@ import java.util.logging.Logger;
 public abstract class AnimatedCharacter extends BaseCharacter {
     final private static Logger LOGGER = Logger.getLogger(AnimatedCharacter.class.getName());
 
-    // Weapon models of the knight (loaded per character and attached to the
-    // armature, see attachWeapons())
+    // Default weapon models of the knight (loaded per character and
+    // attached to the armature, see attachWeapons()). Instance level so NPC
+    // kinds (see NpcTemplate) can carry different weapons - a null model
+    // leaves that hand empty.
     public static final String SHIELD_MODEL = "Models/Characters/stechhelmkn/Meshy_AI_jousting_targe_lowpoly_game_asset_20261126_texture.j3o";
     public static final String SWORD_MODEL = "Models/Characters/stechhelmkn/Meshy_AI_Boden_Knight_Sword_Upward_Low_Poly_20261125_texture.j3o";
 
     protected String model;
+    protected String swordModel = SWORD_MODEL;
+    protected String shieldModel = SHIELD_MODEL;
     private AnimComposer animComposer;
-    private SkinningControl skinningControl;
+    // protected (not private) so test rigs (see VerifyRagdoll) can build
+    // the model synthetically instead of loading it from an asset
+    protected SkinningControl skinningControl;
+    // the spatial that DIRECTLY carries the SkinningControl - the GLTF
+    // loader may place it on an inner scene node, but controls like the
+    // death ragdoll (see RagdollController) must be added exactly there
+    protected Spatial skinningSpatial;
 
     protected void initializeCharacterModel() {
         // GLTF loader - the same way as validated in TestGltfLoading
@@ -73,6 +83,7 @@ public abstract class AnimatedCharacter extends BaseCharacter {
         if (null == animComposer) {
             LOGGER.warning("No AnimComposer found in " + model + ", animations will not play!");
         }
+        skinningSpatial = findSpatialWithControl(characterModel, SkinningControl.class);
 
         fitModelToCharacterCapsule();
 
@@ -127,7 +138,11 @@ public abstract class AnimatedCharacter extends BaseCharacter {
     }
 
     private void attachSword() {
-        Spatial sword = gameLogicCore.getAssetManager().loadModel(new GltfModelKey(SWORD_MODEL));
+        if (swordModel == null) {
+            return;
+        }
+
+        Spatial sword = gameLogicCore.getAssetManager().loadModel(new GltfModelKey(swordModel));
         sword.setShadowMode(RenderQueue.ShadowMode.CastAndReceive);
 
         sword.setLocalRotation(Quaternion.IDENTITY);
@@ -141,7 +156,11 @@ public abstract class AnimatedCharacter extends BaseCharacter {
     }
 
     private void attachShield() {
-        Spatial shield = gameLogicCore.getAssetManager().loadModel(new GltfModelKey(SHIELD_MODEL));
+        if (shieldModel == null) {
+            return;
+        }
+
+        Spatial shield = gameLogicCore.getAssetManager().loadModel(new GltfModelKey(shieldModel));
         shield.setShadowMode(RenderQueue.ShadowMode.CastAndReceive);
 
         // relative size of the shield as tuned in the standalone test
@@ -247,12 +266,49 @@ public abstract class AnimatedCharacter extends BaseCharacter {
         return skinningControl;
     }
 
+    /**
+     * The spatial that DIRECTLY carries the SkinningControl - the death
+     * ragdoll (see RagdollController) must be added there, not to the model
+     * root, or the control finds no armature.
+     */
+    public Spatial getSkinningSpatial() {
+        return skinningSpatial;
+    }
+
+    protected void setSwordModel(String swordModel) {
+        this.swordModel = swordModel;
+    }
+
+    protected void setShieldModel(String shieldModel) {
+        this.shieldModel = shieldModel;
+    }
+
     public String getModel() {
         return model;
     }
 
     public void setModel(String model) {
         this.model = model;
+    }
+
+    /**
+     * The spatial that DIRECTLY carries the given control (the GLTF loader
+     * may place it on an inner scene node), or null if the subtree has none.
+     */
+    private Spatial findSpatialWithControl(Spatial s, Class<? extends Control> controlClass) {
+        if (s.getControl(controlClass) != null) {
+            return s;
+        }
+        if (s instanceof Node) {
+            Node n = (Node) s;
+            for (Spatial spatial : n.getChildren()) {
+                Spatial found = findSpatialWithControl(spatial, controlClass);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     /**

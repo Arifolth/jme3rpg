@@ -24,7 +24,6 @@ import com.jme3.math.ColorRGBA;
 import com.jme3.scene.Geometry;
 import com.jme3.scene.control.BillboardControl;
 import com.jme3.scene.shape.Quad;
-import ru.arifolth.anjrpg.interfaces.Constants;
 import ru.arifolth.anjrpg.interfaces.bars.HealthBarInterface;
 import ru.arifolth.anjrpg.models.PlayerCharacter;
 
@@ -40,7 +39,9 @@ public class HealthBar implements HealthBarInterface {
 
     @Override
     public void create() {
-        character.setHealth(Constants.MAXIMUM_HEALTH);
+        // full health of the character's own template: the player keeps
+        // MAXIMUM_HEALTH, NPC kinds get their base health (see NpcTemplate)
+        character.setHealth(character.getStats().getMaxHealth());
 
         // add healthbar
         BillboardControl billboard = new BillboardControl();

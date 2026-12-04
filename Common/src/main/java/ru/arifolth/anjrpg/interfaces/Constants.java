@@ -126,6 +126,23 @@ public class Constants {
     public static final float CONE_DEGREES = 45.0f;
     public static float MELEE_DISTANCE_LIMIT = 5.5f;
 
+    // ===== NPC death ragdoll (see RagdollController / NonPlayerCharacter#becomeRagdoll) =====
+    // How long the death clip keeps playing before the corpse is handed over
+    // to the physics ragdoll: long enough for the collapse to build up
+    // momentum, short enough that the ragdoll still finishes the fall. If
+    // the clip ends earlier (or is missing), the takeover is immediate.
+    public static final float DEATH_RAGDOLL_DELAY = 0.35f;
+    // Strength of the killing-blow impulse applied to the ragdoll torso in
+    // the player -> NPC direction (impulse = mass * velocity change; the
+    // knight ragdoll totals roughly 8 mass units).
+    public static final float DEATH_RAGDOLL_KNOCKBACK_IMPULSE = 35f;
+    // Upward share of the killing-blow impulse (0 = purely horizontal) - a
+    // slight lift reads as the body being knocked off its feet.
+    public static final float DEATH_RAGDOLL_KNOCKBACK_LIFT = 0.15f;
+    // Viscous damping ratio (0..1) of the corpse rigid bodies: keeps the
+    // ragdoll from jiggling forever after it has settled.
+    public static final float RAGDOLL_DAMPING = 0.7f;
+
     public static final float MAXIMUM_HEALTH = 100f;
     public static final float MAXIMUM_MANA = 100f;
     public static final float MAXIMUM_STAMINA = 100f;
