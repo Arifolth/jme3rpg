@@ -29,9 +29,6 @@ import ru.arifolth.anjrpg.interfaces.bars.ManaBarInterface;
 import ru.arifolth.anjrpg.interfaces.bars.StaminaBarInterface;
 import ru.arifolth.anjrpg.interfaces.stats.CharacterStats;
 
-import java.util.Iterator;
-import java.util.Map;
-
 public interface CharacterInterface {
 
     void removeCharacter();
@@ -115,5 +112,13 @@ public interface CharacterInterface {
 
     void lockOnTarget();
 
-    Map.Entry<Iterator<CharacterInterface>, CharacterInterface> getLockedOnCharacter();
+    /**
+     * The character currently locked on, or {@code null}. This used to
+     * return a live map iterator alongside the target (the lock-on
+     * "cursor"), which went stale - or threw - the moment a locked
+     * character died and unregistered itself; an iterator can never be
+     * part of a thread safe API, so the lock is a plain character
+     * reference now (resolved against a registry snapshot).
+     */
+    CharacterInterface getLockedOnCharacter();
 }

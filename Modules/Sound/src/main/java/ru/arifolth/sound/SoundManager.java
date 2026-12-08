@@ -175,7 +175,9 @@ public class SoundManager implements SoundManagerInterface {
             //iterate over sound nodes. For now we have only Foot Steps
             String soundName = SoundTypeEnum.FOOTSTEPS.name();
             ((AudioNode) gameLogicCore.getPlayerCharacter().getNode().getChild(soundName)).setVolume(soundVolume);
-            gameLogicCore.getCharacterMap().values().forEach(
+            // snapshot: this runs from the audio menu while the update
+            // loop keeps ticking (and killing) characters in parallel
+            gameLogicCore.getCharacterRegistry().getCharacters().forEach(
                 character -> ((AudioNode) character.getNode().getChild(soundName)).setVolume(soundVolume)
             );
 

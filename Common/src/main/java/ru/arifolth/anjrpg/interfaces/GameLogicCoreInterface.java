@@ -64,6 +64,16 @@ public interface GameLogicCoreInterface {
 
     void reInitialize();
 
+    CharacterRegistryInterface getCharacterRegistry();
+
+    /**
+     * Legacy accessor kept for backwards compatibility: the live
+     * registry in its {@link java.util.Map} shape, keyed by the
+     * character's node. The registry is thread safe, so code that still
+     * talks to this Map (put/remove/iterate) keeps working and never
+     * throws a ConcurrentModificationException. New code should use
+     * {@link #getCharacterRegistry()} instead.
+     */
     Map<Node,CharacterInterface> getCharacterMap();
 
     MovementControllerInterface getMovementController();

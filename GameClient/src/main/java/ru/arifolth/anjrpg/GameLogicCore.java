@@ -38,7 +38,6 @@ import ru.arifolth.anjrpg.weather.WeatherManager;
 import ru.arifolth.anjrpg.worldmap.TextureCache;
 
 import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.logging.Logger;
 
 public class GameLogicCore implements GameLogicCoreInterface {
@@ -75,7 +74,11 @@ public class GameLogicCore implements GameLogicCoreInterface {
 
     private CharacterInterface playerCharacter = null;
     private Picture damageIndicator = null;
-    private Map<Node, CharacterInterface> characterMap = new WeakHashMap<>();
+    // every NON-PLAYER character alive in the world; the only collection
+    // characters are ticked/targeted from. Thread safe, see
+    // CharacterRegistry - getCharacterMap() below hands out the very same
+    // registry through the legacy Map contract for old callers.
+    private final CharacterRegistry characterRegistry = new CharacterRegistry();
     private GameStateManagerInterface gameStateManager = new GameStateManager(this);
     private FollowCameraInterface freeFollowCamera;
 
@@ -99,8 +102,8 @@ public class GameLogicCore implements GameLogicCoreInterface {
         killTracker = new KillTracker(getEventBus());
         gameDirector = new GameDirector(this);
         /*
-        * Initialization order is important: first we create Player Entity and Camera, later we initialize other stuff
-        * */
+         * Initialization order is important: first we create Player Entity and Camera, later we initialize other stuff
+         * */
         initializationDelegate.setupDamageIndicator();
         initializationDelegate.setupPlayer();
         initializationDelegate.setupLightProbe();
@@ -145,7 +148,9 @@ public class GameLogicCore implements GameLogicCoreInterface {
     public void reInitialize() {
         getPlayerCharacter().initializeSounds();
 
-        for(CharacterInterface character: getCharacterMap().values()) {
+        // snapshot: this runs from the audio menu while the update loop
+        // keeps ticking (and killing) characters in parallel
+        for(CharacterInterface character: characterRegistry.getCharacters()) {
             character.initializeSounds();
         }
     }
@@ -177,7 +182,11 @@ public class GameLogicCore implements GameLogicCoreInterface {
 
         locationTracker.update(tpf);
 
-        for(CharacterInterface character : characterMap.values()) {
+        // thread safe: the registry hands out an immutable per-frame
+        // snapshot, so an NPC that dies and unregisters itself mid-loop
+        // (NonPlayerCharacter#becomeRagdoll) cannot break this iteration
+        // any more - no matter which thread unregisters it
+        for(CharacterInterface character : characterRegistry.getCharacters()) {
             character.update(tpf);
         }
 
@@ -192,8 +201,20 @@ public class GameLogicCore implements GameLogicCoreInterface {
     }
 
     @Override
+    public CharacterRegistryInterface getCharacterRegistry() {
+        return characterRegistry;
+    }
+
+    /**
+     * Backwards compatibility bridge: the live registry exposed through
+     * its legacy Map shape - the very same object getCharacterRegistry()
+     * returns. It is thread safe (iteration is weakly consistent, never
+     * throws ConcurrentModificationException); new code should prefer
+     * {@link #getCharacterRegistry()}.
+     */
+    @Override
     public Map<Node,CharacterInterface> getCharacterMap() {
-        return characterMap;
+        return characterRegistry;
     }
 
     public MovementControllerInterface getMovementController() {

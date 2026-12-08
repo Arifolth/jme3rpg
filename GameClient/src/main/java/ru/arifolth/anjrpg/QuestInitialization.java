@@ -113,7 +113,9 @@ public class QuestInitialization implements QuestInitializationInterface {
      */
     private Quest createTestQuest() {
         Set<CharacterInterface> targets = new HashSet<>();
-        for (CharacterInterface npc : gameLogicCore.getCharacterMap().values()) {
+        // registry snapshot - quest logic may run on the event bus
+        // dispatcher thread while the update loop spawns/kills characters
+        for (CharacterInterface npc : gameLogicCore.getCharacterRegistry().getCharacters()) {
             if (targets.size() < 3) {
                 targets.add(npc);
             }

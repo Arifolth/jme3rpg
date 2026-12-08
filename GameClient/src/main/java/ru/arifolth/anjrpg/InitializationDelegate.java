@@ -63,13 +63,13 @@ public class InitializationDelegate implements InitializationDelegateInterface {
     }
 
     void setupNPCs() {
-        IntStream.range(gameLogicCore.getCharacterMap().size(), Constants.NPC_AMOUNT).forEach(i -> setupNPC());
+        IntStream.range(gameLogicCore.getCharacterRegistry().size(), Constants.NPC_AMOUNT).forEach(i -> setupNPC());
     }
 
     void setupNPC() {
         NonPlayerCharacter nonPlayerCharacter = (NonPlayerCharacter) gameLogicCore.getCharacterFactory().createCharacter(NonPlayerCharacter.class);
         nonPlayerCharacter.setPlayerCharacter(gameLogicCore.getPlayerCharacter());
-        gameLogicCore.getCharacterMap().put(nonPlayerCharacter.getNode(), nonPlayerCharacter);
+        gameLogicCore.getCharacterRegistry().register(nonPlayerCharacter);
     }
 
     void setupLightProbe() {
@@ -252,7 +252,7 @@ public class InitializationDelegate implements InitializationDelegateInterface {
     }
 
     public void enableNPCsPhysics() {
-        for(CharacterInterface character: gameLogicCore.getCharacterMap().values()) {
+        for(CharacterInterface character: gameLogicCore.getCharacterRegistry().getCharacters()) {
             if(character.isInitializing()) {
                 Utils.enableEntityPhysics(character);
             }
@@ -294,7 +294,9 @@ public class InitializationDelegate implements InitializationDelegateInterface {
             gameLogicCore.getBulletAppState().getPhysicsSpace().remove(weaponBody);
             weaponBody.getSpatial().removeControl(weaponBody);
         }
-        for(CharacterInterface character: gameLogicCore.getCharacterMap().values()) {
+        // snapshot: removeCharacter() unregisters each NPC from the very
+        // registry this loop is walking
+        for(CharacterInterface character: gameLogicCore.getCharacterRegistry().getCharacters()) {
             character.removeCharacter();
         }
     }
@@ -314,7 +316,7 @@ public class InitializationDelegate implements InitializationDelegateInterface {
 
     @Override
     public void initNPCsComplete() {
-        for(CharacterInterface character: gameLogicCore.getCharacterMap().values()) {
+        for(CharacterInterface character: gameLogicCore.getCharacterRegistry().getCharacters()) {
             if(character.isInitializing()) {
                 character.setInitializing(false);
                 LOGGER.log(Level.INFO, "NPC init COMPLETED");
@@ -323,7 +325,7 @@ public class InitializationDelegate implements InitializationDelegateInterface {
     }
 
     public void attachNPCs() {
-        for(CharacterInterface character: gameLogicCore.getCharacterMap().values()) {
+        for(CharacterInterface character: gameLogicCore.getCharacterRegistry().getCharacters()) {
             if(character.isInitializing()) {
                 character.spawn();
             }

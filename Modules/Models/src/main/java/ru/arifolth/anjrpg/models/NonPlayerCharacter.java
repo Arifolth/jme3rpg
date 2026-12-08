@@ -277,7 +277,9 @@ public class NonPlayerCharacter extends PlayerCharacter {
             gameLogicCore.getRootNode().detachChild(this.getNode());
         });
 
-        gameLogicCore.getCharacterMap().remove(this.getNode());
+        // thread safe bookkeeping: unregistering from the live registry
+        // can no longer break an iteration in progress on any thread
+        gameLogicCore.getCharacterRegistry().unregister(this);
         this.getHealthBar().destroy();
 
         removePhysixControl();
@@ -329,8 +331,12 @@ public class NonPlayerCharacter extends PlayerCharacter {
         }
 
         // retire from the game loops - the corpse needs no updates and no
-        // attacks any more; fresh NPCs spawn on the next world (re)start
-        gameLogicCore.getCharacterMap().remove(this.getNode());
+        // attacks any more; fresh NPCs spawn on the next world (re)start.
+        // Thread safe bookkeeping: this fires while the update loop walks
+        // its per-frame snapshot of the registry - the old WeakHashMap
+        // iterator threw a ConcurrentModificationException here from the
+        // second NPC upwards
+        gameLogicCore.getCharacterRegistry().unregister(this);
 
         // drop the kinematic capsule so the ragdoll does not collide with
         // the (invisible) hull of the former character

@@ -33,9 +33,7 @@ import ru.arifolth.anjrpg.models.bars.PlayerStaminaBar;
 import ru.arifolth.anjrpg.interfaces.stats.CharacterStats;
 import ru.arifolth.anjrpg.models.templates.CharacterTemplate;
 
-import java.util.AbstractMap;
-import java.util.Iterator;
-import java.util.Map;
+import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -75,7 +73,13 @@ public class PlayerCharacter extends AnimatedCharacter {
     // after super() built the player defaults
     protected CharacterStats stats;
 
-    private Map.Entry<Iterator<CharacterInterface>, CharacterInterface> lockedOnCharacter = null;
+    // the character currently locked on, or null. This used to be a live
+    // map iterator + target pair retained ACROSS frames - the iterator
+    // went stale (or threw ConcurrentModificationException) the moment a
+    // locked character died and unregistered itself. The lock is a plain
+    // character reference now; lockOnTarget() re-resolves it against a
+    // fresh registry snapshot on every call.
+    private CharacterInterface lockedOnCharacter = null;
 
     public PlayerCharacter() {
         this.setModel(PLAYER_CHARACTER_MODEL);
@@ -135,11 +139,11 @@ public class PlayerCharacter extends AnimatedCharacter {
         animationDelegate.attackAnimation();
         playSound(getSwordSwingNode());
 
-        Map.Entry<Iterator<CharacterInterface>, CharacterInterface> lock = getLockedOnCharacter();
-        if(lock != null && !lock.getValue().isDead()) {
+        CharacterInterface lockedTarget = getLockedOnCharacter();
+        if(lockedTarget != null && !lockedTarget.isDead()) {
             Vector3f playerForward = characterControl.getViewDirection().negate().normalize();
             Vector3f playerPos = characterControl.getPhysicsLocation().clone();
-            CharacterInterface npc = lock.getValue();
+            CharacterInterface npc = lockedTarget;
             Vector3f npcPos = npc.getNode().getWorldTranslation();
 
             // Distance check before collision test
@@ -166,10 +170,10 @@ public class PlayerCharacter extends AnimatedCharacter {
             Vector3f playerForward = characterControl.getViewDirection().negate().normalize();
             Vector3f playerPos = characterControl.getPhysicsLocation().clone();
 
-            Iterator<CharacterInterface> iterator = gameLogicCore.getCharacterMap().values().iterator();
-            while (iterator.hasNext()) {
-                CharacterInterface npc = iterator.next();
-
+            // thread safe: an immutable registry snapshot, so a character
+            // dying (and unregistering itself) elsewhere at the same
+            // moment cannot break this loop
+            for (CharacterInterface npc : gameLogicCore.getCharacterRegistry().getCharacters()) {
                 // Skip dead characters and the player itself
                 if (npc.isDead() || npc == this) {
                     continue;
@@ -276,8 +280,10 @@ public class PlayerCharacter extends AnimatedCharacter {
         this.getWalkDirection().set(0, 0, 0); // The walk direction is initially null
 
         if (lockedOnCharacter != null) {
-            CharacterInterface targetCharacter = lockedOnCharacter.getValue();
-            if(withinRange(walkingRange, targetCharacter)) {
+            CharacterInterface targetCharacter = lockedOnCharacter;
+            // release the lock when the target died (and unregistered
+            // itself from the registry) or walked out of reach
+            if(!targetCharacter.isDead() && withinRange(walkingRange, targetCharacter)) {
                 turningTo(targetCharacter.getCharacterControl().getPhysicsLocation());
 
                 if (withinRange(firingRange, targetCharacter)) {
@@ -742,34 +748,51 @@ public class PlayerCharacter extends AnimatedCharacter {
         return staminaBar;
     }
 
+    /**
+     * Cycles the lock to the next in-range character (wrapping around
+     * once) and drops it if no candidate is left. Works on an immutable
+     * registry snapshot: the old implementation retained a live map
+     * iterator ACROSS frames as the cycling cursor, which went stale -
+     * or threw ConcurrentModificationException - the moment a locked
+     * character died and unregistered itself.
+     */
     @Override
     public void lockOnTarget() {
-        if(lockedOnCharacter == null) {  //start all over
-            Iterator<CharacterInterface> iterator = gameLogicCore.getCharacterMap().values().iterator();
-            while (iterator.hasNext()) {
-                CharacterInterface character = iterator.next();
-                if (withinRange(walkingRange, character)) {
-                    lockedOnCharacter = new AbstractMap.SimpleEntry<>(iterator,character);
-                    return;
-                }
-            }
-        } else {
-            Iterator<CharacterInterface> iterator = lockedOnCharacter.getKey();
-            if(!iterator.hasNext()) {
+        List<CharacterInterface> characters = gameLogicCore.getCharacterRegistry().getCharacters();
+
+        if (characters.isEmpty()) {
+            lockedOnCharacter = null;
+            return;
+        }
+
+        // resume cycling right after the still-valid current target
+        int startIndex = 0;
+        if (lockedOnCharacter != null) {
+            if (lockedOnCharacter.isDead()) {
                 lockedOnCharacter = null;
-            }
-            while(iterator.hasNext()) {
-                CharacterInterface character = iterator.next();
-                if (withinRange(walkingRange, character)) {
-                    lockedOnCharacter = new AbstractMap.SimpleEntry<>(iterator,character);
-                    return; //fast exit
+            } else {
+                for (int i = 0; i < characters.size(); i++) {
+                    if (characters.get(i) == lockedOnCharacter) {
+                        startIndex = i + 1;
+                        break;
+                    }
                 }
             }
         }
+
+        for (int offset = 0; offset < characters.size(); offset++) {
+            CharacterInterface candidate = characters.get((startIndex + offset) % characters.size());
+            if (candidate != this && !candidate.isDead() && withinRange(walkingRange, candidate)) {
+                lockedOnCharacter = candidate;
+                return; //fast exit
+            }
+        }
+
+        lockedOnCharacter = null;
     }
 
     @Override
-    public Map.Entry<Iterator<CharacterInterface>, CharacterInterface> getLockedOnCharacter() {
+    public CharacterInterface getLockedOnCharacter() {
         return lockedOnCharacter;
     }
 
