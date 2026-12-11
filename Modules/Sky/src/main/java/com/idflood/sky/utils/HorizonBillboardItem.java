@@ -31,6 +31,19 @@ import com.jme3.scene.shape.Quad;
 import com.jme3.texture.Texture;
 import com.jme3.texture.image.ColorSpace;
 
+/**
+ * Single-quad billboard "mountains" of the previous approach: one huge
+ * textured quad (Mountains.png + normal/specular maps) that always faces the
+ * player around the Y axis and sits in the sky bucket. Its usage in
+ * DynamicSky is commented out, it is not instantiated anywhere anymore.
+ *
+ * @deprecated Replaced by the terrain-based distant mountains ported from
+ * the old codebase: a TerrainQuad ring generated from the horizon.png
+ * heightmap (see ru.arifolth.terrain.FractalTerrainGrid#generateMountains).
+ * The class is kept on purpose so the billboard look can be restored or
+ * compared against the terrain ring.
+ */
+@Deprecated
 public class HorizonBillboardItem extends Geometry {
     private Mesh box;
 

@@ -1,0 +1,56 @@
+MaterialDef Horizon Terrain {
+
+    MaterialParameters {
+        // use tri-planar mapping
+        Boolean useTriPlanarMapping
+
+        Texture2D Alpha -LINEAR
+        Texture2D Tex1
+        Texture2D Tex2
+        Texture2D Tex3
+        Float Tex1Scale
+        Float Tex2Scale
+        Float Tex3Scale
+
+        // ---- natural-look extensions (distant mountains ring) ----
+        // aerial perspective: distant slopes fade toward this color
+        Color HazeColor
+        // camera distance (world units) where the fade begins / saturates
+        Float HazeStart
+        Float HazeEnd
+        // maximum fade strength, 0..1
+        Float HazeAmount
+        // ground haze at the horizon: below eye level + BaseFadeOffset the
+        // ring dissolves into the haze color over the next BaseFadeRange
+        Float BaseFadeOffset
+        Float BaseFadeRange
+        // world-space direction toward the sun (updated every frame from
+        // DynamicSky by FractalTerrainGrid#updateDistantMountainsLight)
+        Vector3 LightDirection
+        // component-wise 1/scale of the terrain spatial, used to correct
+        // the mesh normals for the non-uniform ring scale (6:19:6)
+        Vector3 NormalScale
+        // shadow-side floor of the lambert term, 0..1
+        Float Ambient
+        // overall brightness, 0..1 (day/night cycle, see DayBrightness above)
+        Float DayBrightness
+    }
+
+    Technique {
+        VertexShader    GLSL300 GLSL150 GLSL100: MatDefs/Terrain/HorizonTerrain.vert
+        FragmentShader  GLSL300 GLSL150 GLSL100: MatDefs/Terrain/HorizonTerrain.frag
+
+        WorldParameters {
+            WorldViewProjectionMatrix
+            WorldMatrix
+            CameraPosition
+        }
+
+        Defines {
+            TRI_PLANAR_MAPPING : useTriPlanarMapping
+        }
+    }
+    Technique {
+    }
+
+}

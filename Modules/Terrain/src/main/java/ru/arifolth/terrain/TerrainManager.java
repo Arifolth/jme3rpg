@@ -35,6 +35,7 @@ public class TerrainManager implements TerrainManagerInterface {
     private FractalTerrainGridInterface terrainBuilder;
 
     private TerrainQuad terrain;
+    private TerrainQuad mountains;
     private final AssetManager assetManager;
     private final BulletAppState bulletAppState;
     private final RolePlayingGameInterface app;
@@ -66,10 +67,17 @@ public class TerrainManager implements TerrainManagerInterface {
 
     private void generateTerrain() {
         terrain = terrainBuilder.generateTerrain();
+
+        mountains = terrainBuilder.generateMountains();
     }
 
     public TerrainQuad getTerrain() {
         return terrain;
+    }
+
+    @Override
+    public TerrainQuad getMountains() {
+        return mountains;
     }
 
     @Override

@@ -140,6 +140,17 @@ public class HeightMapTerrain implements HeightMapTerrainInterface {
         return terrain;
     }
 
+    /**
+     * The heightmap-based terrain variant does not generate distant
+     * mountains - they are a feature of the fractal terrain grid (see
+     * FractalTerrainGrid#generateMountains). Consumers treat null as
+     * "no distant mountains".
+     */
+    @Override
+    public TerrainQuad generateMountains() {
+        return null;
+    }
+
     @Override
     public void update() {
 

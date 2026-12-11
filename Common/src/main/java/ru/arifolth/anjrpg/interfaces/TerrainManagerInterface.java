@@ -23,6 +23,13 @@ import com.jme3.terrain.geomipmap.TerrainQuad;
 public interface TerrainManagerInterface {
     void initialize();
 
+    /**
+     * The distant mountains ring that surrounds the player (follows the
+     * player like the sky, unreachable scenery), or null when distant
+     * mountains are disabled.
+     */
+    TerrainQuad getMountains();
+
     void update(float tpf);
 
     TerrainQuad getTerrain();

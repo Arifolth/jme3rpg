@@ -24,6 +24,8 @@ import com.jme3.bullet.collision.shapes.HeightfieldCollisionShape;
 import com.jme3.bullet.control.RigidBodyControl;
 import com.jme3.material.Material;
 import com.jme3.material.RenderState;
+import com.jme3.math.ColorRGBA;
+import com.jme3.math.FastMath;
 import com.jme3.math.Vector3f;
 import com.jme3.renderer.queue.RenderQueue;
 import com.jme3.scene.Node;
@@ -32,6 +34,8 @@ import com.jme3.system.AppSettings;
 import com.jme3.terrain.geomipmap.*;
 import com.jme3.terrain.geomipmap.grid.FractalTileLoader;
 import com.jme3.terrain.geomipmap.lodcalc.DistanceLodCalculator;
+import com.jme3.terrain.heightmap.AbstractHeightMap;
+import com.jme3.terrain.heightmap.ImageBasedHeightMap;
 import com.jme3.terrain.noise.ShaderUtils;
 import com.jme3.terrain.noise.basis.FilteredBasis;
 import com.jme3.terrain.noise.filter.IterativeFilter;
@@ -54,6 +58,15 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
     final private static Logger LOGGER = Logger.getLogger(FractalTerrainGrid.class.getName());
     private ViewDistanceSettings viewDistanceSettings;
     private TerrainQuad terrain;
+    //The distant mountains ring: unreachable scenery generated from the
+    //horizon.png heightmap that follows the player every frame (see
+    //generateMountains/updateDistantMountains), like the sky and the clouds
+    private TerrainQuad distantTerrain;
+    //the ring's material: the sun direction and day/night brightness are
+    //pushed into it every frame (see updateDistantMountainsLight)
+    private Material distantMountainsMaterial;
+    //one-shot flag for the (purely defensive) distant mountains failure log
+    private boolean distantMountainsFailureLogged = false;
     private TileTextureCapturer tileCapturer;
     private final AssetManager assetManager;
     private final BulletAppState bulletAppState;
@@ -322,8 +335,96 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
 
     @Override
     public void update() {
+        //keep the distant mountains ring glued to the player (and its
+        //material glued to the sun)
+        updateDistantMountains();
+        updateDistantMountainsLight();
+
         processPendingTileCaptures();
         updateGpuGrass();
+    }
+
+    /**
+     * Moves the distant mountains ring with the player: the ring (and its
+     * flat interior) is glued to the player's XZ position at a fixed world
+     * height, exactly like the sky/clouds billboards, which makes the ring
+     * impossible to ever reach - it only ever sits on the horizon. The old
+     * codebase read the physics location of the player capsule; the
+     * player's node world translation is the same position in this
+     * codebase (see DynamicSky#updateCloudsLocation).
+     */
+    private void updateDistantMountains() {
+        if (distantTerrain == null) {
+            return;
+        }
+
+        try {
+            CharacterInterface playerCharacter = app.getGameLogicCore().getPlayerCharacter();
+            if (playerCharacter == null || playerCharacter.getNode() == null) {
+                //player is not available yet (loading phase) - the ring
+                //simply stays where it was until the player exists
+                return;
+            }
+
+            Vector3f playerLocation = playerCharacter.getNode().getWorldTranslation();
+            distantTerrain.setLocalTranslation(
+                    playerLocation.x,
+                    Constants.DISTANT_MOUNTAINS_HEIGHT_OFFSET,
+                    playerLocation.z);
+        } catch (Exception e) {
+            //defensive: the ring must never break the frame loop. The null
+            //guards above already cover the loading phase; anything reaching
+            //this point is a structural problem - log it once and keep the
+            //ring where it last was instead of spamming the log every frame.
+            if (!distantMountainsFailureLogged) {
+                distantMountainsFailureLogged = true;
+                LOGGER.log(Level.SEVERE, "Unable to update distant mountains location!", e);
+            }
+        }
+    }
+
+    /**
+     * Feeds the live sun into the ring's material every frame: the lambert
+     * term shades the slopes (see HorizonTerrain.frag) and the sun elevation
+     * drives an overall brightness ramp so the ring follows the sky's day
+     * cycle - bright at noon, a moonlit silhouette at night. The ring is
+     * rendered without scene lights, so this is the only light input it gets.
+     */
+    private void updateDistantMountainsLight() {
+        if (distantMountainsMaterial == null) {
+            return;
+        }
+
+        try {
+            SkyInterface sky = app.getGameLogicCore().getSky();
+            if (sky == null || sky.getSunDirection() == null) {
+                //sky is not there yet (loading phase) - keep the last light
+                return;
+            }
+
+            //normalize(): getSunDirection() returns the sun's position at the
+            //sky-dome scale (thousands of units) and must not be mutated
+            Vector3f sunDirection = sky.getSunDirection().normalize();
+
+            distantMountainsMaterial.setVector3("LightDirection", sunDirection);
+
+            //day ramp: full brightness a bit above the horizon line, dimming
+            //to the moonlit floor through dusk
+            float elevation = FastMath.clamp(
+                    (sunDirection.y + 0.05f) / Constants.DISTANT_MOUNTAINS_DUSK_ELEVATION,
+                    0f, 1f);
+            float brightness = Constants.DISTANT_MOUNTAINS_MIN_BRIGHTNESS
+                    + (1f - Constants.DISTANT_MOUNTAINS_MIN_BRIGHTNESS) * elevation;
+
+            distantMountainsMaterial.setFloat("DayBrightness", brightness);
+        } catch (Exception e) {
+            //defensive, same policy as updateDistantMountains: log once, never
+            //break the frame loop
+            if (!distantMountainsFailureLogged) {
+                distantMountainsFailureLogged = true;
+                LOGGER.log(Level.SEVERE, "Unable to update distant mountains light!", e);
+            }
+        }
     }
 
     private void updateGpuGrass() {
@@ -405,6 +506,140 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
         }
     }
     
+    /**
+     * Generates the distant mountains (ported from the old codebase): a huge
+     * TerrainQuad ring shaped by the horizon.png heightmap texture and
+     * splatted through alphamap_horizon.png (snow on the peaks, rock on the
+     * slopes, grass at the foot). The ring is unreachable scenery - it
+     * follows the player every frame (see #update()), exactly like the sky
+     * and the clouds, so it always stays on the horizon. It replaces the
+     * billboard approach (@deprecated HorizonBillboardItem).
+     *
+     * Natural-look treatment (on top of the port): the ring is rendered
+     * through the custom MatDefs/Terrain/HorizonTerrain material - the
+     * stock Terrain.j3md is fully unlit, which made the old ring read as a
+     * flat color band. The material adds aerial perspective (slopes fade
+     * toward the haze color with distance), ground haze below eye level
+     * (the foot dissolves into the horizon), lambert sun shading with the
+     * live sun direction and a dusk-to-night brightness ramp. Slopes also
+     * get visible low-frequency rock/snow variation (see
+     * Constants#DISTANT_MOUNTAINS_TEXTURE_SCALE), and the splat textures
+     * use anisotropic filtering to stay crisp at grazing view angles.
+     */
+    @Override
+    public TerrainQuad generateMountains() {
+        Material matTerrain;
+
+        /** 1. Create distantTerrain material and load four textures into it.
+         * Same splat pipeline as the old codebase (Alpha map + tri-planar
+         * mapping), but through the custom HorizonTerrain material that
+         * adds the natural-look shading - see the method comment above. */
+        matTerrain = new Material(assetManager, "MatDefs/Terrain/HorizonTerrain.j3md");
+        distantMountainsMaterial = matTerrain;
+
+        /** 1.1) Add ALPHA map (for red-blue-green coded splat textures) */
+        matTerrain.setTexture("Alpha", assetManager.loadTexture(
+                "Textures/Terrain/splat/alphamap_horizon.png"));
+        matTerrain.setBoolean("useTriPlanarMapping", true);
+
+        /** 1.2) Add GRASS texture into the red layer (Tex1). Anisotropic
+         * filtering keeps the splat textures crisp at the grazing view
+         * angles the ring is always seen under. */
+        Texture grass = assetManager.loadTexture(
+                "Textures/Terrain/splat/grass.jpg");
+        grass.setWrap(Texture.WrapMode.Repeat);
+        grass.setAnisotropicFilter(8);
+        matTerrain.setTexture("Tex1", grass);
+        matTerrain.setFloat("Tex1Scale", Constants.DISTANT_MOUNTAINS_TEXTURE_SCALE);
+
+        /** 1.3) Add SNOW texture into the green layer (Tex2) */
+        Texture snow = assetManager.loadTexture(
+                "Textures/Terrain/splat/snow.jpg");
+        snow.setWrap(Texture.WrapMode.Repeat);
+        snow.setAnisotropicFilter(8);
+        matTerrain.setTexture("Tex2", snow);
+        matTerrain.setFloat("Tex2Scale", Constants.DISTANT_MOUNTAINS_TEXTURE_SCALE);
+
+        /** 1.4) Add ROCK texture into the blue layer (Tex3) */
+        Texture rock = assetManager.loadTexture(
+                "Textures/Terrain/splat/rock.jpg");
+        rock.setWrap(Texture.WrapMode.Repeat);
+        rock.setAnisotropicFilter(8);
+        matTerrain.setTexture("Tex3", rock);
+        matTerrain.setFloat("Tex3Scale", Constants.DISTANT_MOUNTAINS_TEXTURE_SCALE);
+
+        /** 1.5) Natural-look parameters of the HorizonTerrain material:
+         * aerial perspective toward the haze color, ground haze below eye
+         * level, lambert sun shading with its initial light direction and
+         * the dusk ramp (both refreshed every frame from DynamicSky, see
+         * updateDistantMountainsLight). */
+        matTerrain.setColor("HazeColor", Constants.DISTANT_MOUNTAINS_HAZE_COLOR);
+        matTerrain.setFloat("HazeStart", Constants.DISTANT_MOUNTAINS_HAZE_START);
+        matTerrain.setFloat("HazeEnd", Constants.DISTANT_MOUNTAINS_HAZE_END);
+        matTerrain.setFloat("HazeAmount", Constants.DISTANT_MOUNTAINS_HAZE_AMOUNT);
+        matTerrain.setFloat("BaseFadeOffset", Constants.DISTANT_MOUNTAINS_BASE_FADE_OFFSET);
+        matTerrain.setFloat("BaseFadeRange", Constants.DISTANT_MOUNTAINS_BASE_FADE_RANGE);
+        matTerrain.setFloat("Ambient", Constants.DISTANT_MOUNTAINS_AMBIENT);
+        matTerrain.setFloat("DayBrightness", 1f);
+        //initial direction: late-afternoon sun, replaced by the live value
+        //on the first update after the sky is up
+        matTerrain.setVector3("LightDirection",
+                new Vector3f(0.4f, 0.6f, 0.4f).normalizeLocal());
+
+        /** 2. Create the height map from the horizon ring texture.
+         * smooth() softens the texel stair-steps of the image and flatten
+         * squares the normalized heights, which keeps the sharp peaks but
+         * swallows the foothills - distant ridges instead of a noisy halo. */
+        AbstractHeightMap heightmap = null;
+        Texture heightMapImage = assetManager.loadTexture(
+                "Textures/Terrain/splat/horizon.png");
+        heightmap = new ImageBasedHeightMap(heightMapImage.getImage());
+        heightmap.load();
+        heightmap.smooth(0.65f, 1);
+        heightmap.flatten((byte) 2);
+
+        /** 3. Create the actual distantTerrain:
+         * 3.1) a TerrainQuad named "Distant Terrain"
+         * 3.2) patch size 64+1=65
+         * 3.3) total size 2048+1=2049 - the 1500x1500 source heightmap
+         *      leaves the outer border of the quad at height zero, giving
+         *      the ring a flat apron that hides the horizon seam
+         * 3.4) the prepared heightmap itself */
+        int patchSize = 65;
+        distantTerrain = new TerrainQuad(
+                "Distant Terrain",
+                patchSize,
+                2049,
+                heightmap.getHeightMap());
+
+        /** 4. We give the distantTerrain its material, position & scale it,
+         * and attach it. The 6:19:6 scale stretches the ring wide: ~12km
+         * across and up to ~1.2km tall peaks. The non-uniform scale also
+         * feeds the material: the lambert term needs the mesh normals
+         * divided component-wise by the local scale to be correct. */
+        float ringScaleXZ = 6f;
+        float ringScaleY = 19f;
+
+        distantTerrain.setMaterial(matTerrain);
+        distantTerrain.setLocalTranslation(0, Constants.DISTANT_MOUNTAINS_HEIGHT_OFFSET, 0);
+        distantTerrain.setLocalScale(ringScaleXZ, ringScaleY, ringScaleXZ);
+        matTerrain.setVector3("NormalScale",
+                new Vector3f(1f / ringScaleXZ, 1f / ringScaleY, 1f / ringScaleXZ));
+
+        /** 5. The LOD (level of detail) depends on where the camera is. */
+        TerrainLodControl control = new TerrainLodControl(distantTerrain, app.getCamera());
+        distantTerrain.addControl(control);
+
+        /** 6. The ring never takes part in the shadow pass: it is sky-like
+         * scenery, the unlit material cannot receive shadows anyway, and a
+         * 12km shadow caster only wastes shadow-map texels while risking
+         * acne bands smeared over the playfield. Sun shading is done in
+         * the material itself (see updateDistantMountainsLight). */
+        distantTerrain.setShadowMode(RenderQueue.ShadowMode.Off);
+
+        return distantTerrain;
+    }
+
     @Override
     public int getRigidBodiesSize() {
         return rigidBodiesSize;

@@ -19,6 +19,7 @@
 package ru.arifolth.anjrpg.interfaces;
 
 import com.jme3.math.FastMath;
+import com.jme3.math.ColorRGBA;
 import com.jme3.math.Vector3f;
 import com.jme3.post.ssao.SSAOFilter;
 
@@ -89,6 +90,63 @@ public class Constants {
     public static final int HEIGHT_OFFSET = -250;
     public static final int MOUNTAINS_HEIGHT_OFFSET = -4000;
     public static final Vector3f INITIAL_MOUNTAINS_DIRECTION = new Vector3f(MOUNTAINS_HEIGHT_OFFSET, 0f, 0f);
+
+    // ===== Distant mountains (terrain ring, ported from the old codebase) =====
+    // The distant mountains are a TerrainQuad ring generated from the
+    // horizon.png heightmap (see FractalTerrainGrid#generateMountains). The
+    // ring travels with the player, like the sky and the clouds, and this is
+    // the fixed world-space height of its base. The old codebase sat the ring
+    // 50 units below the playfield base (playfield at -200, ring at -250);
+    // the playfield base is now -100 (see ViewDistanceSettings), so the ring
+    // keeps the same 50-unit drop underneath it.
+    public static final int DISTANT_MOUNTAINS_HEIGHT_OFFSET = -150;
+
+    // ===== Distant mountains natural look (see FractalTerrainGrid#generateMountains
+    // and MatDefs/Terrain/HorizonTerrain.j3md) =====
+    // The ring is rendered through a custom unlit terrain material with aerial
+    // perspective: the slopes fade toward the sky color with camera distance,
+    // the foot of the ring dissolves into ground haze below eye level, and the
+    // faces are shaded by the sun direction so the ring reads as 3D scenery
+    // instead of a flat untextured band.
+
+    // aerial perspective: distant slopes fade into this haze color (a soft
+    // desaturated blue that matches a clear-day horizon)
+    public static final ColorRGBA DISTANT_MOUNTAINS_HAZE_COLOR =
+            new ColorRGBA(0.63f, 0.70f, 0.79f, 1f);
+    // camera distance (world units) where the fade begins / saturates. The
+    // ring band spans roughly 1.2-6.9 km around the player, so this window
+    // leaves the near arc crisp while the far arc dissolves into the sky.
+    public static final float DISTANT_MOUNTAINS_HAZE_START = 2500f;
+    public static final float DISTANT_MOUNTAINS_HAZE_END = 7000f;
+    // maximum fade strength (0 = no haze, 1 = the ring fully dissolves).
+    // Kept below 0.7: a stronger blend erases the ridge silhouettes, snow
+    // bands and sun shading - the mountains must stay readable scenery.
+    public static final float DISTANT_MOUNTAINS_HAZE_AMOUNT = 0.68f;
+
+    // ground haze at the horizon: below eye level + BASE_FADE_OFFSET the ring
+    // fades into the haze color over the next BASE_FADE_RANGE world units,
+    // which hides the junction between the ring's flat apron and the playfield
+    public static final float DISTANT_MOUNTAINS_BASE_FADE_OFFSET = 20f;
+    public static final float DISTANT_MOUNTAINS_BASE_FADE_RANGE = 90f;
+
+    // sun shading: AMBIENT is the shadow-side floor of the lambert term,
+    // the sun direction itself comes live from DynamicSky every frame
+    public static final float DISTANT_MOUNTAINS_AMBIENT = 0.38f;
+    // night floor of the overall brightness: the ring dims with the sun
+    // elevation (see FractalTerrainGrid#updateDistantMountainsLight) but
+    // never below this, keeping a moonlit silhouette after dusk
+    public static final float DISTANT_MOUNTAINS_MIN_BRIGHTNESS = 0.22f;
+    // sun elevation window over which the dusk ramp fades in/out
+    public static final float DISTANT_MOUNTAINS_DUSK_ELEVATION = 0.30f;
+
+    // splat texture scale for the ring: with tri-planar mapping the texture
+    // coordinate is localPosition * scale, so this is one texture tile per
+    // 16 local units (= 96 world units with the ring's 6:19:6 scale). The
+    // ported value of 64 tiled the textures far below one pixel at mountain
+    // distance, which averaged them into flat color bands - this scale keeps
+    // the low-frequency rock/snow variation visible on the distant slopes.
+    public static final float DISTANT_MOUNTAINS_TEXTURE_SCALE = 0.0625f;
+
     public static final float TERRAIN_SCALE_X = 2f;
     public static final float TERRAIN_SCALE_Y = 1f;
     public static final float TERRAIN_SCALE_Z = 2f;

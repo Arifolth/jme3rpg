@@ -24,6 +24,16 @@ import com.jme3.terrain.geomipmap.TerrainQuad;
 public interface TerrainInterface {
     TerrainQuad generateTerrain();
 
+    /**
+     * Generates the distant mountains: a huge TerrainQuad ring shaped by the
+     * horizon heightmap texture (see Textures/Terrain/splat/horizon.png in
+     * the Assets module). The ring is NOT part of the walkable world - it
+     * moves with the player every frame (see #update()), exactly like the
+     * sky and the clouds, so it can never be reached. Returns the built
+     * ring, or null when the game runs without distant mountains.
+     */
+    TerrainQuad generateMountains();
+
     void update();
 
     int getRigidBodiesSize();

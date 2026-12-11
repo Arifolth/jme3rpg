@@ -4,7 +4,10 @@ import com.idflood.sky.items.DynamicSkyBackground;
 import com.idflood.sky.items.DynamicStars;
 import com.idflood.sky.items.DynamicSun;
 import com.idflood.sky.utils.CloudsBillboardItem;
-import com.idflood.sky.utils.HorizonBillboardItem;
+//BILLBOARD MOUNTAINS (previous approach, disabled in favor of the terrain
+//ring ported from the old codebase - see
+//ru.arifolth.terrain.FractalTerrainGrid#generateMountains):
+//import com.idflood.sky.utils.HorizonBillboardItem;
 import com.jme3.asset.AssetManager;
 import com.jme3.light.AmbientLight;
 import com.jme3.math.ColorRGBA;
@@ -15,18 +18,19 @@ import com.jme3.renderer.ViewPort;
 import com.jme3.renderer.queue.RenderQueue;
 import com.jme3.renderer.queue.RenderQueue.ShadowMode;
 import com.jme3.scene.Node;
-import com.jme3.util.mikktspace.MikktspaceTangentGenerator;
-import jme3tools.optimize.GeometryBatchFactory;
+//import com.jme3.util.mikktspace.MikktspaceTangentGenerator;
+//import jme3tools.optimize.GeometryBatchFactory;
 import ru.arifolth.anjrpg.processors.FadeGammaProcessor;
 import ru.arifolth.anjrpg.processors.FadeLightProcessor;
 import ru.arifolth.anjrpg.interfaces.*;
 
-import static ru.arifolth.anjrpg.interfaces.Constants.INITIAL_MOUNTAINS_DIRECTION;
+//import static ru.arifolth.anjrpg.interfaces.Constants.INITIAL_MOUNTAINS_DIRECTION;
 
 public class DynamicSky extends Node implements SkyInterface {
     private CloudsBillboardItem clouds;
-    private HorizonBillboardItem horizon;
-    private Node mountainNode = new Node("MountainNode");
+    //BILLBOARD MOUNTAINS (previous approach, disabled - see initialize())
+    //private HorizonBillboardItem horizon;
+    //private Node mountainNode = new Node("MountainNode");
 
     private AmbientLight ambientLight;
     private DynamicSun dynamicSun = null;
@@ -68,15 +72,18 @@ public class DynamicSky extends Node implements SkyInterface {
 
     @Override
     public void initialize() {
-        horizon = new HorizonBillboardItem(gameLogicCore.getAssetManager(), "Mountain", 1f);
-        mountainNode.attachChild(horizon);
-        mountainNode = GeometryBatchFactory.optimize(mountainNode, false);
-        MikktspaceTangentGenerator.generate(mountainNode);
-        mountainNode.updateModelBound();
-        mountainNode.setLocalTranslation(INITIAL_MOUNTAINS_DIRECTION);
-        gameLogicCore.getApp().enqueue(() -> {
-            gameLogicCore.getRootNode().attachChild(mountainNode);
-        });
+        //BILLBOARD MOUNTAINS (previous approach, disabled): the mountains are
+        //now a terrain ring generated from the horizon.png heightmap and moved
+        //with the player by ru.arifolth.terrain.FractalTerrainGrid#update.
+        //horizon = new HorizonBillboardItem(gameLogicCore.getAssetManager(), "Mountain", 1f);
+        //mountainNode.attachChild(horizon);
+        //mountainNode = GeometryBatchFactory.optimize(mountainNode, false);
+        //MikktspaceTangentGenerator.generate(mountainNode);
+        //mountainNode.updateModelBound();
+        //mountainNode.setLocalTranslation(INITIAL_MOUNTAINS_DIRECTION);
+        //gameLogicCore.getApp().enqueue(() -> {
+        //    gameLogicCore.getRootNode().attachChild(mountainNode);
+        //});
 
         clouds = new CloudsBillboardItem(gameLogicCore.getAssetManager(), "Clouds", 1f);
         gameLogicCore.getApp().enqueue(() -> {
@@ -143,7 +150,7 @@ public class DynamicSky extends Node implements SkyInterface {
 
         updateCloudsLocation();
 
-        updateMountainLocation();
+        //updateMountainLocation();
 
         updateStarsLocation();
     }
@@ -172,8 +179,11 @@ public class DynamicSky extends Node implements SkyInterface {
     }
 
     private void updateMountainLocation() {
-        Vector3f currentPlayerPos = gameLogicCore.getPlayerCharacter().getNode().getWorldTranslation();
-        mountainNode.setLocalTranslation(currentPlayerPos.add(INITIAL_MOUNTAINS_DIRECTION));
+        //BILLBOARD MOUNTAINS (previous approach, disabled): the terrain ring
+        //now follows the player from
+        //ru.arifolth.terrain.FractalTerrainGrid#update
+        //Vector3f currentPlayerPos = gameLogicCore.getPlayerCharacter().getNode().getWorldTranslation();
+        //mountainNode.setLocalTranslation(currentPlayerPos.add(INITIAL_MOUNTAINS_DIRECTION));
     }
 
     @Override
