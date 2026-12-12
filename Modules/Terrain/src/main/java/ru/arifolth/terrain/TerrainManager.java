@@ -36,6 +36,7 @@ public class TerrainManager implements TerrainManagerInterface {
 
     private TerrainQuad terrain;
     private TerrainQuad mountains;
+    private TerrainQuad foothills;
     private final AssetManager assetManager;
     private final BulletAppState bulletAppState;
     private final RolePlayingGameInterface app;
@@ -69,6 +70,8 @@ public class TerrainManager implements TerrainManagerInterface {
         terrain = terrainBuilder.generateTerrain();
 
         mountains = terrainBuilder.generateMountains();
+
+        foothills = terrainBuilder.generateFoothills();
     }
 
     public TerrainQuad getTerrain() {
@@ -78,6 +81,11 @@ public class TerrainManager implements TerrainManagerInterface {
     @Override
     public TerrainQuad getMountains() {
         return mountains;
+    }
+
+    @Override
+    public TerrainQuad getFoothills() {
+        return foothills;
     }
 
     @Override

@@ -30,6 +30,13 @@ public interface TerrainManagerInterface {
      */
     TerrainQuad getMountains();
 
+    /**
+     * The distant foothills ring that surrounds the player between the
+     * playfield edge and the mountains (follows the player like the sky,
+     * unreachable scenery), or null when distant mountains are disabled.
+     */
+    TerrainQuad getFoothills();
+
     void update(float tpf);
 
     TerrainQuad getTerrain();

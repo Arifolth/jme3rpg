@@ -147,6 +147,48 @@ public class Constants {
     // the low-frequency rock/snow variation visible on the distant slopes.
     public static final float DISTANT_MOUNTAINS_TEXTURE_SCALE = 0.0625f;
 
+    // ===== Distant foothills (the green mid-ground between the playfield
+    // edge and the distant mountains ring) =====
+    // A second player-following scenery quad generated from the
+    // foothills.png annulus (see FractalTerrainGrid#generateFoothills and
+    // generate_foothills_textures.py, delivered with this change): rolling
+    // baked treeline close the water gap on the horseshoe's mountain arcs,
+    // while the open arc keeps its sea view. The quad shares the ring's
+    // image space (same 1500px heightmap, same 6-unit XZ scale, same base
+    // height), so the painted arcs align with the mountains by
+    // construction; the annulus starts submerged (hidden under the
+    // playfield/ocean floor) and rises through the waterline at roughly
+    // 1.5-1.6 km, meeting the mountain roots at ~4.5 km.
+    public static final int DISTANT_FOOTHILLS_HEIGHT_OFFSET = -150;
+
+    // The foothills keep the ring's world span (XZ scale 6: 1 px = 6 world
+    // units, the quad reaches ~4.5 km, right to the mountain roots) but use
+    // a gentle Y scale of their own: the full heightmap range then spans
+    // only ~0-330 units of rolling hills (up to ~110 m over the water)
+    // instead of ring-scale peaks, and the authored grays are not squashed
+    // by the ring's flatten(2) treatment.
+    public static final float DISTANT_FOOTHILLS_SCALE_XZ = 6f;
+    public static final float DISTANT_FOOTHILLS_SCALE_Y = 2f;
+
+    // splat texture scale: identical to the ring's so the shared grass
+    // texture tiles at the same rate where the two quads meet
+    public static final float DISTANT_FOOTHILLS_TEXTURE_SCALE = 0.0625f;
+
+    // ground haze at the foothills' shore. Unlike the ring (whose bulk
+    // towers hundreds of meters over the eye and only needs its foot
+    // dissolved), the foothills' ENTIRE relief is 0-200 m over the sea, so
+    // the ring's fade window (20/90: full haze below eye+20, clear above
+    // eye+110) washed out the whole hill band - the first GL render read
+    // the hills as a pale strip with no green at all. This window instead:
+    // full haze below eye-30, clear above eye+20 - only the
+    // shore-emergence zone (the lowest ~50 m of the hills, everything
+    // within 30 m of the waterline) dissolves into shore mist, the hills
+    // themselves stay green. (The haze color/window/amount are
+    // deliberately NOT duplicated: both quads share the ring's haze
+    // constants - one atmosphere.)
+    public static final float DISTANT_FOOTHILLS_BASE_FADE_OFFSET = -30f;
+    public static final float DISTANT_FOOTHILLS_BASE_FADE_RANGE = 50f;
+
     public static final float TERRAIN_SCALE_X = 2f;
     public static final float TERRAIN_SCALE_Y = 1f;
     public static final float TERRAIN_SCALE_Z = 2f;

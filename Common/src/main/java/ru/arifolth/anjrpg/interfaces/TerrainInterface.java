@@ -34,6 +34,17 @@ public interface TerrainInterface {
      */
     TerrainQuad generateMountains();
 
+    /**
+     * Generates the distant foothills: the low green mid-ground ring that
+     * closes the water gap between the playfield edge and the distant
+     * mountains on the horseshoe's mountain arcs (the open sea arc stays
+     * open). Follows the player like the ring (see #update()); built from
+     * the foothills.png annulus (see Textures/Terrain/splat/foothills.png
+     * in the Assets module). Returns the built quad, or null when the game
+     * runs without distant mountains.
+     */
+    TerrainQuad generateFoothills();
+
     void update();
 
     int getRigidBodiesSize();

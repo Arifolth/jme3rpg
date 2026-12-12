@@ -174,6 +174,13 @@ public abstract class RolePlayingGame extends SimpleApplication implements RoleP
                 terrainNode.attachChild(terrainManager.getMountains());
             }
 
+            //distant foothills: the green mid-ground between the playfield
+            //edge and the mountains ring - same unreachable player-following
+            //scenery as the ring above
+            if(terrainManager.getFoothills() != null) {
+                terrainNode.attachChild(terrainManager.getFoothills());
+            }
+
             enqueue(() -> {
                 // execute in the jME3 rendering thread.
                 getRootNode().attachChild(terrainNode);

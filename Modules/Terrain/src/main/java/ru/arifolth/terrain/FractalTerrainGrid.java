@@ -65,6 +65,13 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
     //the ring's material: the sun direction and day/night brightness are
     //pushed into it every frame (see updateDistantMountainsLight)
     private Material distantMountainsMaterial;
+    //The distant foothills: the low green mid-ground between the playfield
+    //edge and the mountains ring, generated from the foothills.png annulus
+    //(see generateFoothills) - follows the player exactly like the ring
+    private TerrainQuad distantFoothills;
+    //the foothills' material: fed with the same live sun/brightness values
+    //as the ring's material every frame (see updateDistantMountainsLight)
+    private Material distantFoothillsMaterial;
     //one-shot flag for the (purely defensive) distant mountains failure log
     private boolean distantMountainsFailureLogged = false;
     private TileTextureCapturer tileCapturer;
@@ -371,6 +378,16 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
                     playerLocation.x,
                     Constants.DISTANT_MOUNTAINS_HEIGHT_OFFSET,
                     playerLocation.z);
+
+            if (distantFoothills != null) {
+                //same glue for the foothills quad: it shares the ring's
+                //image space, so the two move as one scenery rig and can
+                //never drift apart relative to the mountains
+                distantFoothills.setLocalTranslation(
+                        playerLocation.x,
+                        Constants.DISTANT_FOOTHILLS_HEIGHT_OFFSET,
+                        playerLocation.z);
+            }
         } catch (Exception e) {
             //defensive: the ring must never break the frame loop. The null
             //guards above already cover the loading phase; anything reaching
@@ -417,6 +434,13 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
                     + (1f - Constants.DISTANT_MOUNTAINS_MIN_BRIGHTNESS) * elevation;
 
             distantMountainsMaterial.setFloat("DayBrightness", brightness);
+
+            if (distantFoothillsMaterial != null) {
+                //the foothills ride the same sun and day/night ramp as the
+                //ring - one atmosphere, one light
+                distantFoothillsMaterial.setVector3("LightDirection", sunDirection);
+                distantFoothillsMaterial.setFloat("DayBrightness", brightness);
+            }
         } catch (Exception e) {
             //defensive, same policy as updateDistantMountains: log once, never
             //break the frame loop
@@ -638,6 +662,145 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
         distantTerrain.setShadowMode(RenderQueue.ShadowMode.Off);
 
         return distantTerrain;
+    }
+
+    /**
+     * Generates the distant foothills: a second player-following TerrainQuad
+     * with low rolling green hills and a baked treeline, closing the water
+     * gap between the playfield edge and the distant mountains on the
+     * horseshoe's mountain arcs. The open sea arc of the horseshoe stays
+     * open - its wedge of the heightmap is painted at height zero, so it
+     * stays 80 units below the water plane and never shows.
+     *
+     * It shares the ring's image space and pipeline (same 1500px heightmap
+     * laid out with the same 6-unit XZ scale, so the painted arcs align
+     * with the mountains by construction), but keeps its own gentle Y
+     * scale (see Constants#DISTANT_FOOTHILLS_SCALE_Y): the full heightmap
+     * range then spans ~0-110m of rolling hills instead of ring-scale
+     * peaks, and the annulus needs no flatten() - the heights are
+     * authored directly in the texture (see
+     * generate_foothills_textures.py (delivered with this change),
+     * which derives the
+     * mountain-arc mask from horizon.png itself, so re-running it
+     * re-aligns the hills with any horizon.png edits).
+     *
+     * The same HorizonTerrain material shades the hills (aerial
+     * perspective, ground haze at the shore, sun shading, day/night ramp).
+     * The haze color/window/amount are deliberately the ring's constants:
+     * it is the same air, and the shared values make the two quads blend
+     * where they meet at the roots.
+     */
+    @Override
+    public TerrainQuad generateFoothills() {
+        /** 1. Same splat pipeline as the ring, through the same
+         * HorizonTerrain material so the hills get the identical
+         * haze/sun/day-night treatment. */
+        Material matTerrain = new Material(assetManager, "MatDefs/Terrain/HorizonTerrain.j3md");
+        distantFoothillsMaterial = matTerrain;
+
+        /** 1.1) Add ALPHA map: grass base, forest band toward the mountain
+         * roots (the baked treeline), rock accents on the highest
+         * shoulders. */
+        matTerrain.setTexture("Alpha", assetManager.loadTexture(
+                "Textures/Terrain/splat/alphamap_foothills.png"));
+        matTerrain.setBoolean("useTriPlanarMapping", true);
+
+        /** 1.2) Add GRASS texture into the red layer (Tex1) - the very
+         * texture the ring splats at its foot, so both quads tile the
+         * same grass where they meet at the roots. */
+        Texture grass = assetManager.loadTexture(
+                "Textures/Terrain/splat/grass.jpg");
+        grass.setWrap(Texture.WrapMode.Repeat);
+        grass.setAnisotropicFilter(8);
+        matTerrain.setTexture("Tex1", grass);
+        matTerrain.setFloat("Tex1Scale", Constants.DISTANT_FOOTHILLS_TEXTURE_SCALE);
+
+        /** 1.3) Add FOREST canopy texture into the green layer (Tex2):
+         * the baked treeline - dark distant forest on the hills toward
+         * the mountain roots (see generate_foothills_textures.py
+         * for how the alpha channel places it). */
+        Texture forest = assetManager.loadTexture(
+                "Textures/Terrain/splat/forest.png");
+        forest.setWrap(Texture.WrapMode.Repeat);
+        forest.setAnisotropicFilter(8);
+        matTerrain.setTexture("Tex2", forest);
+        matTerrain.setFloat("Tex2Scale", Constants.DISTANT_FOOTHILLS_TEXTURE_SCALE);
+
+        /** 1.4) Add ROCK texture into the blue layer (Tex3) for the
+         * occasional shoulder poking through the green. */
+        Texture rock = assetManager.loadTexture(
+                "Textures/Terrain/splat/rock.jpg");
+        rock.setWrap(Texture.WrapMode.Repeat);
+        rock.setAnisotropicFilter(8);
+        matTerrain.setTexture("Tex3", rock);
+        matTerrain.setFloat("Tex3Scale", Constants.DISTANT_FOOTHILLS_TEXTURE_SCALE);
+
+        /** 1.5) Natural-look parameters: the haze color, window and
+         * amount are the ring's constants on purpose (one atmosphere for
+         * both quads - see the method comment); only the ground haze at
+         * the shore uses the foothills' own constants. The live sun and
+         * brightness values are refreshed every frame (see
+         * updateDistantMountainsLight). */
+        matTerrain.setColor("HazeColor", Constants.DISTANT_MOUNTAINS_HAZE_COLOR);
+        matTerrain.setFloat("HazeStart", Constants.DISTANT_MOUNTAINS_HAZE_START);
+        matTerrain.setFloat("HazeEnd", Constants.DISTANT_MOUNTAINS_HAZE_END);
+        matTerrain.setFloat("HazeAmount", Constants.DISTANT_MOUNTAINS_HAZE_AMOUNT);
+        matTerrain.setFloat("BaseFadeOffset", Constants.DISTANT_FOOTHILLS_BASE_FADE_OFFSET);
+        matTerrain.setFloat("BaseFadeRange", Constants.DISTANT_FOOTHILLS_BASE_FADE_RANGE);
+        matTerrain.setFloat("Ambient", Constants.DISTANT_MOUNTAINS_AMBIENT);
+        matTerrain.setFloat("DayBrightness", 1f);
+        //initial direction: late-afternoon sun, replaced by the live value
+        //on the first update after the sky is up
+        matTerrain.setVector3("LightDirection",
+                new Vector3f(0.4f, 0.6f, 0.4f).normalizeLocal());
+
+        /** 2. Create the height map from the foothills annulus texture.
+         * Only smooth() runs here: unlike the ring there is no flatten()
+         * to square the heights - the annulus is authored directly at hill
+         * scale, and squaring would swallow exactly the gentle relief it
+         * exists to provide. */
+        AbstractHeightMap heightmap = null;
+        Texture heightMapImage = assetManager.loadTexture(
+                "Textures/Terrain/splat/foothills.png");
+        heightmap = new ImageBasedHeightMap(heightMapImage.getImage());
+        heightmap.load();
+        heightmap.smooth(0.65f, 1);
+
+        /** 3. Create the actual foothills quad: same patch size and the
+         * same 2049/1500px arrangement as the ring, so the two heightmaps
+         * map onto identical world footprints and the annulus aligns with
+         * the mountain frame by construction. */
+        int patchSize = 65;
+        distantFoothills = new TerrainQuad(
+                "Distant Foothills",
+                patchSize,
+                2049,
+                heightmap.getHeightMap());
+
+        /** 4. We give the foothills their material, position & scale:
+         * the 6-unit XZ scale matches the ring (same world span, 1 px = 6
+         * units), while the gentle 2-unit Y scale keeps the annulus rolling
+         * hills. The lambert term needs the mesh normals corrected for
+         * this non-uniform scale too (see NormalScale). */
+        float hillScaleXZ = Constants.DISTANT_FOOTHILLS_SCALE_XZ;
+        float hillScaleY = Constants.DISTANT_FOOTHILLS_SCALE_Y;
+
+        distantFoothills.setMaterial(matTerrain);
+        distantFoothills.setLocalTranslation(0, Constants.DISTANT_FOOTHILLS_HEIGHT_OFFSET, 0);
+        distantFoothills.setLocalScale(hillScaleXZ, hillScaleY, hillScaleXZ);
+        matTerrain.setVector3("NormalScale",
+                new Vector3f(1f / hillScaleXZ, 1f / hillScaleY, 1f / hillScaleXZ));
+
+        /** 5. The LOD (level of detail) depends on where the camera is. */
+        TerrainLodControl control = new TerrainLodControl(distantFoothills, app.getCamera());
+        distantFoothills.addControl(control);
+
+        /** 6. No shadow pass, same policy as the ring: sky-like scenery,
+         * the unlit material cannot receive shadows anyway, and sun
+         * shading happens in the material itself. */
+        distantFoothills.setShadowMode(RenderQueue.ShadowMode.Off);
+
+        return distantFoothills;
     }
 
     @Override

@@ -151,6 +151,16 @@ public class HeightMapTerrain implements HeightMapTerrainInterface {
         return null;
     }
 
+    /**
+     * The heightmap-based terrain variant has no distant scenery at all -
+     * neither the mountains ring (see #generateMountains) nor its
+     * foothills. Consumers treat null as "no distant foothills".
+     */
+    @Override
+    public TerrainQuad generateFoothills() {
+        return null;
+    }
+
     @Override
     public void update() {
 
