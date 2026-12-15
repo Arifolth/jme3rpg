@@ -92,7 +92,7 @@ public enum ViewDistanceSettings implements ViewDistanceSettingsInterface {
         }
     },
     HIGH {
-        final int framesThrottle = 8;
+        final int framesThrottle = 4;
         final int patchSize = 65;
         final int terrainSize = 1025;
         final float lodMultiplier = 1.2f;

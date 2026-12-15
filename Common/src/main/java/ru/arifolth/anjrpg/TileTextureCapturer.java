@@ -102,7 +102,7 @@ public class TileTextureCapturer {
      * Lag‑free synchronous capture: enqueues four sub‑tile tasks to be processed
      * one per frame on the render thread.
      */
-    synchronized public void syncCaptureTileTextures(Spatial spatial, String baseTileId) {
+    public void syncCaptureTileTextures(Spatial spatial, String baseTileId) {
         if (spatial == null || baseTileId == null || baseTileId.isEmpty()) {
             LOGGER.warning("Invalid spatial or baseTileId for texture capture");
             return;

@@ -285,7 +285,9 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
                 } finally {
                     if (tileCapturer != null) {
                         String baseTileId = generateBaseTileId(cell);
-                        tileCapturer.syncCaptureTileTextures(quad, baseTileId);
+                        app.getThrottledQueue().enqueue(() -> {
+                            tileCapturer.syncCaptureTileTextures(quad, baseTileId);
+                        });
                     }
                 }
             }
@@ -521,13 +523,7 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
 
     private void processPendingTileCaptures() {
         if (tileCapturer != null) {
-            //the world map must capture the bare terrain - no grass shells
-            GpuGrassMaterial.setLayersGloballyEnabled(false);
-            try {
-                tileCapturer.processPendingSubTileCaptures();  // Process one queued tile per frame
-            } finally {
-                GpuGrassMaterial.setLayersGloballyEnabled(true);
-            }
+            tileCapturer.processPendingSubTileCaptures();  // Process one queued tile per frame
         }
     }
     
