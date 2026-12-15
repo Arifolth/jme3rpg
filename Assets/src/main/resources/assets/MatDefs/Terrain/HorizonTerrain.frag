@@ -17,7 +17,6 @@ uniform float m_HazeAmount;
 uniform float m_BaseFadeOffset;
 uniform float m_BaseFadeRange;
 uniform vec3 m_LightDirection;
-uniform vec3 m_NormalScale;
 uniform float m_Ambient;
 uniform float m_DayBrightness;
 
@@ -25,10 +24,13 @@ uniform vec3 g_CameraPosition;
 
 varying vec2 texCoord;
 varying vec3 vWorldPos;
+// world-space normal (see HorizonTerrain.vert: the engine's normal matrix
+// carries the rig's scale and yaw rotation)
 varying vec3 vNormal;
 
 #ifdef TRI_PLANAR_MAPPING
   varying vec4 vVertex;
+  varying vec3 vLocalNormal;
 #endif
 
 void main(void)
@@ -37,8 +39,10 @@ void main(void)
     vec4 alpha = texture2D( m_Alpha, texCoord.xy );
 
 #ifdef TRI_PLANAR_MAPPING
-    // tri-planar texture bending factor for this fragment's normal
-    vec3 blending = abs( vNormal );
+    // tri-planar texture bending factor for this fragment's object-space
+    // normal (object space on purpose - same frame as the coordinates
+    // below, so the pattern never swims when the rig moves with the player)
+    vec3 blending = abs( vLocalNormal );
     blending = (blending - 0.2) * 0.7;
     blending = normalize(max(blending, 0.00001)); // Force weights to sum to 1.0
     float b = (blending.x + blending.y + blending.z);
@@ -73,10 +77,10 @@ void main(void)
     outColor = mix( outColor, tex3, alpha.b );                // Blue channel
 
     // sun shading: the ring is sky-like scenery rendered without scene
-    // lights, so shade it here with a lambert term. The mesh normals are
-    // corrected for the non-uniform ring scale (6:19:6) by dividing them
-    // component-wise with the local scale (passed as NormalScale).
-    vec3 n = normalize( vNormal * m_NormalScale );
+    // lights, so shade it here with a lambert term. vNormal arrives in
+    // world space already correct for the rig's non-uniform scale and its
+    // yaw rotation (see HorizonTerrain.vert)
+    vec3 n = normalize( vNormal );
     float ndl = clamp( dot( n, normalize( m_LightDirection ) ), 0.0, 1.0 );
     float shade = m_Ambient + (1.0 - m_Ambient) * ndl;
     outColor.rgb *= shade * m_DayBrightness;

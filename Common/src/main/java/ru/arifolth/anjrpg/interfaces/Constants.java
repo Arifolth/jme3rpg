@@ -101,6 +101,23 @@ public class Constants {
     // keeps the same 50-unit drop underneath it.
     public static final int DISTANT_MOUNTAINS_HEIGHT_OFFSET = -150;
 
+    // Compass alignment of the horseshoe's open arc, as a jME yaw around +Y:
+    // the world map's sea body sits on the WEST side of the continent (the
+    // landscape runs higher toward East/North-East), so the ring must gate
+    // that sea with its open side facing due West. horizon.png's open arc
+    // lives in the image's south-east quadrant (image angle 292.5..337.5
+    // deg), and jME's heightmap convention maps the image onto world XZ
+    // directly (image top = world North, image right = world East), so the
+    // un-rotated ring shows its gap to the SOUTH-EAST. Yawing both player-
+    // following quads by -135 deg moves the gap from SE (bearing 135) to
+    // W (bearing 270): the 45-deg open arc then spans WSW..WNW and the sea
+    // runs into the horseshoe from the west exactly like on the world map.
+    // The foothills quad (whose open arc is derived from horizon.png itself)
+    // gets the same rotation, so gap and hills always stay aligned. Tweak
+    // this single constant to bias the gap if the map's sea is not exactly
+    // due West (e.g. -0.625*PI for a WNW bias, -0.875*PI for WSW).
+    public static final float DISTANT_MOUNTAINS_RING_YAW = -0.75f * FastMath.PI;
+
     // ===== Distant mountains natural look (see FractalTerrainGrid#generateMountains
     // and MatDefs/Terrain/HorizonTerrain.j3md) =====
     // The ring is rendered through a custom unlit terrain material with aerial
@@ -188,6 +205,62 @@ public class Constants {
     // constants - one atmosphere.)
     public static final float DISTANT_FOOTHILLS_BASE_FADE_OFFSET = -30f;
     public static final float DISTANT_FOOTHILLS_BASE_FADE_RANGE = 50f;
+
+    // ===== Distant scenery LOD (see DistantTerrainLodCalculator and
+    // FractalTerrainGrid#generateMountains / #generateFoothills) =====
+    // Both distant quads used to be built from 65-vertex patches (1024
+    // patches per quad) and silently ran TerrainLodControl's fallback
+    // calculator DistanceLodCalculator(65, 2.7f), which is tuned for
+    // walkable terrain: it kept the invisible underwater interior under
+    // the player at LOD 0-1 (about 330k dead triangles per quad) and put
+    // roughly a thousand geometries on the render list whenever the
+    // horizon is in view - the sluggishness reported after the foothills
+    // were added (they doubled all of it).
+    //
+    // The quads are horizon-only scenery: nothing of the ring emerges
+    // closer than ~2.25 km, the foothills keep everything visible beyond
+    // ~1.3 km, and both quads are glued to the player so their LOD levels
+    // never actually change while playing. That allows two structural
+    // cuts, applied by the code behind these constants:
+    //
+    // 1) patch granularity 65 -> 257: 64 patches per quad instead of 1024
+    //    (16x fewer draw calls, frustum culls and LOD updates) while the
+    //    per-vertex LOD ladder stays the same and the mesh data is
+    //    identical - only the grouping of the same 2049x2049 grid into
+    //    geometries changes.
+    // 2) DistantTerrainLodCalculator: the distance ladder of the old
+    //    default plus two content rules (flat patches and patches that
+    //    never emerge drop to the coarsest LOD) - see its class comment
+    //    for why the stock PerspectiveLodCalculator was researched and
+    //    rejected for these quads.
+
+    // patch size of both distant scenery quads (power of two + 1)
+    public static final int DISTANT_TERRAIN_PATCH_SIZE = 257;
+
+    // distance ladder multipliers: chosen so the ring's ladder matches
+    // the old default DistanceLodCalculator(65, 2.7f) exactly - its first
+    // LOD step ends at patchSize*multiplier*(world XZ scale of 6) world
+    // units, i.e. the ring keeps the distance-to-LOD mapping its
+    // silhouette was approved with. The foothills' gentler multiplier
+    // shifts their smooth rolling hills one to two levels coarser, which
+    // their low curvature and the baked treeline make invisible.
+    public static final float DISTANT_MOUNTAINS_LOD_MULTIPLIER = 0.0683f;
+    public static final float DISTANT_FOOTHILLS_LOD_MULTIPLIER = 0.034f;
+
+    // highest LOD level (inclusive) either ladder may select: the ring's
+    // far band keeps the 192-world-unit vertex spacing it was approved
+    // with even beyond the haze end, instead of dropping the two extra
+    // levels a 257 patch ladder would allow
+    public static final int DISTANT_TERRAIN_MAX_APPLIED_LOD = 5;
+
+    // tallest LOCAL height of a patch under which it can never emerge:
+    // with the base at DISTANT_MOUNTAINS_HEIGHT_OFFSET (-150) and the sea
+    // at WATER_LEVEL_HEIGHT (-70), a patch peaks above water only if its
+    // tallest sample clears 80 world units - 80/19 ~ 4.2 local units for
+    // the ring's Y scale, 80/2 = 40 for the foothills'. The constants sit
+    // a hair under those bounds so borderline patches stay on the ladder.
+    public static final float DISTANT_MOUNTAINS_LOD_UNDERWATER_HEIGHT = 4.0f;
+    public static final float DISTANT_FOOTHILLS_LOD_UNDERWATER_HEIGHT = 39.5f;
 
     public static final float TERRAIN_SCALE_X = 2f;
     public static final float TERRAIN_SCALE_Y = 1f;

@@ -26,6 +26,7 @@ import com.jme3.material.Material;
 import com.jme3.material.RenderState;
 import com.jme3.math.ColorRGBA;
 import com.jme3.math.FastMath;
+import com.jme3.math.Quaternion;
 import com.jme3.math.Vector3f;
 import com.jme3.renderer.queue.RenderQueue;
 import com.jme3.scene.Node;
@@ -624,12 +625,17 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
 
         /** 3. Create the actual distantTerrain:
          * 3.1) a TerrainQuad named "Distant Terrain"
-         * 3.2) patch size 64+1=65
+         * 3.2) patch size 256+1=257 - horizon-only scenery does not
+         *      need walkable-patch granularity: 64 patches per quad
+         *      instead of 1024 means 16x fewer draw calls, frustum
+         *      culls and LOD updates, while the vertex grid (and with
+         *      it the look) is unchanged - only its grouping into
+         *      geometries changes
          * 3.3) total size 2048+1=2049 - the 1500x1500 source heightmap
          *      leaves the outer border of the quad at height zero, giving
          *      the ring a flat apron that hides the horizon seam
          * 3.4) the prepared heightmap itself */
-        int patchSize = 65;
+        int patchSize = Constants.DISTANT_TERRAIN_PATCH_SIZE;
         distantTerrain = new TerrainQuad(
                 "Distant Terrain",
                 patchSize,
@@ -637,22 +643,42 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
                 heightmap.getHeightMap());
 
         /** 4. We give the distantTerrain its material, position & scale it,
-         * and attach it. The 6:19:6 scale stretches the ring wide: ~12km
-         * across and up to ~1.2km tall peaks. The non-uniform scale also
-         * feeds the material: the lambert term needs the mesh normals
-         * divided component-wise by the local scale to be correct. */
+         * rotate it and attach it. The 6:19:6 scale stretches the ring wide:
+         * ~12km across and up to ~1.2km tall peaks. The rotation yaws the
+         * horseshoe so its open arc faces WEST (the world map's sea body -
+         * see Constants#DISTANT_MOUNTAINS_RING_YAW); it rides on the quad
+         * itself and is never touched again - updateDistantMountains()
+         * only ever sets the translation - so the gap keeps its compass
+         * bearing for the whole session. The non-uniform scale no longer
+         * needs to be fed to the material: the lambert term now uses the
+         * engine's normal matrix, which carries the scale AND this
+         * rotation automatically (see HorizonTerrain.vert). */
         float ringScaleXZ = 6f;
         float ringScaleY = 19f;
 
         distantTerrain.setMaterial(matTerrain);
         distantTerrain.setLocalTranslation(0, Constants.DISTANT_MOUNTAINS_HEIGHT_OFFSET, 0);
         distantTerrain.setLocalScale(ringScaleXZ, ringScaleY, ringScaleXZ);
-        matTerrain.setVector3("NormalScale",
-                new Vector3f(1f / ringScaleXZ, 1f / ringScaleY, 1f / ringScaleXZ));
+        distantTerrain.setLocalRotation(
+                new Quaternion().fromAngles(0f, Constants.DISTANT_MOUNTAINS_RING_YAW, 0f));
 
-        /** 5. The LOD (level of detail) depends on where the camera is. */
+        /** 5. The LOD (level of detail) depends on where the camera is:
+         * a DistantTerrainLodCalculator keeps the distance-to-LOD mapping
+         * the ring was verified with (its ladder matches the old implicit
+         * default DistanceLodCalculator(65, 2.7f)) but collapses flat
+         * patches and patches that never emerge to the coarsest LOD, so
+         * the underwater interior and the zero apron stop rendering at
+         * full detail under the player's feet - see its class comment for
+         * why the stock PerspectiveLodCalculator does not fit these
+         * quads. */
         TerrainLodControl control = new TerrainLodControl(distantTerrain, app.getCamera());
+        control.setLodCalculator(new DistantTerrainLodCalculator(
+                Constants.DISTANT_TERRAIN_PATCH_SIZE,
+                Constants.DISTANT_MOUNTAINS_LOD_MULTIPLIER,
+                Constants.DISTANT_MOUNTAINS_LOD_UNDERWATER_HEIGHT,
+                Constants.DISTANT_TERRAIN_MAX_APPLIED_LOD));
         distantTerrain.addControl(control);
+        distantTerrain.setLocked(true);
 
         /** 6. The ring never takes part in the shadow pass: it is sky-like
          * scenery, the unlit material cannot receive shadows anyway, and a
@@ -769,31 +795,48 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
         /** 3. Create the actual foothills quad: same patch size and the
          * same 2049/1500px arrangement as the ring, so the two heightmaps
          * map onto identical world footprints and the annulus aligns with
-         * the mountain frame by construction. */
-        int patchSize = 65;
+         * the mountain frame by construction. The 256+1 patch size
+         * matches the ring's horizon-only granularity (64 patches, 16x
+         * fewer geometries than the old 65-vertex patch grid). */
+        int patchSize = Constants.DISTANT_TERRAIN_PATCH_SIZE;
         distantFoothills = new TerrainQuad(
                 "Distant Foothills",
                 patchSize,
                 2049,
                 heightmap.getHeightMap());
 
-        /** 4. We give the foothills their material, position & scale:
-         * the 6-unit XZ scale matches the ring (same world span, 1 px = 6
-         * units), while the gentle 2-unit Y scale keeps the annulus rolling
-         * hills. The lambert term needs the mesh normals corrected for
-         * this non-uniform scale too (see NormalScale). */
+        /** 4. We give the foothills their material, position, scale and
+         * rotation: the 6-unit XZ scale matches the ring (same world span,
+         * 1 px = 6 units), while the gentle 2-unit Y scale keeps the annulus
+         * rolling hills. The rotation is the ring's own yaw
+         * (DISTANT_MOUNTAINS_RING_YAW): the foothills annulus is derived
+         * from horizon.png's mountain arcs, so rotating both quads by the
+         * same angle keeps the hills glued to the mountain sides and the
+         * open arc aligned with the ring's sea gap - both quads always
+         * pivot together as one scenery rig. */
         float hillScaleXZ = Constants.DISTANT_FOOTHILLS_SCALE_XZ;
         float hillScaleY = Constants.DISTANT_FOOTHILLS_SCALE_Y;
 
         distantFoothills.setMaterial(matTerrain);
         distantFoothills.setLocalTranslation(0, Constants.DISTANT_FOOTHILLS_HEIGHT_OFFSET, 0);
         distantFoothills.setLocalScale(hillScaleXZ, hillScaleY, hillScaleXZ);
-        matTerrain.setVector3("NormalScale",
-                new Vector3f(1f / hillScaleXZ, 1f / hillScaleY, 1f / hillScaleXZ));
+        distantFoothills.setLocalRotation(
+                new Quaternion().fromAngles(0f, Constants.DISTANT_MOUNTAINS_RING_YAW, 0f));
 
-        /** 5. The LOD (level of detail) depends on where the camera is. */
+        /** 5. The LOD (level of detail) depends on where the camera is:
+         * the same DistantTerrainLodCalculator scheme as the ring (see
+         * #generateMountains) with the foothills' own gentler ladder
+         * multiplier and underwater threshold: the smooth low-curvature
+         * hills and the submerged annulus interior collapse to the
+         * coarsest LOD levels where they are invisible. */
         TerrainLodControl control = new TerrainLodControl(distantFoothills, app.getCamera());
+        control.setLodCalculator(new DistantTerrainLodCalculator(
+                Constants.DISTANT_TERRAIN_PATCH_SIZE,
+                Constants.DISTANT_FOOTHILLS_LOD_MULTIPLIER,
+                Constants.DISTANT_FOOTHILLS_LOD_UNDERWATER_HEIGHT,
+                Constants.DISTANT_TERRAIN_MAX_APPLIED_LOD));
         distantFoothills.addControl(control);
+        distantTerrain.setLocked(true);
 
         /** 6. No shadow pass, same policy as the ring: sky-like scenery,
          * the unlit material cannot receive shadows anyway, and sun

@@ -27,9 +27,6 @@ MaterialDef Horizon Terrain {
         // world-space direction toward the sun (updated every frame from
         // DynamicSky by FractalTerrainGrid#updateDistantMountainsLight)
         Vector3 LightDirection
-        // component-wise 1/scale of the terrain spatial, used to correct
-        // the mesh normals for the non-uniform ring scale (6:19:6)
-        Vector3 NormalScale
         // shadow-side floor of the lambert term, 0..1
         Float Ambient
         // overall brightness, 0..1 (day/night cycle, see DayBrightness above)
@@ -43,6 +40,7 @@ MaterialDef Horizon Terrain {
         WorldParameters {
             WorldViewProjectionMatrix
             WorldMatrix
+            WorldNormalMatrix
             CameraPosition
         }
 
