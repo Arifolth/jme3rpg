@@ -56,6 +56,11 @@ import java.util.logging.Logger;
  *    {@link Material#render(Geometry, LightList, RenderManager)}; overriding
  *    the old render(Geometry, RenderManager) signature would be dead code,
  *    so this class overrides the current one instead;
+ *  - {@link #layersGloballyEnabled} allows to temporarily turn the grass
+ *    layers off (a debug kill-switch; the world map tile capturer no
+ *    longer uses it - it captures the bare terrain by swapping the plain
+ *    terrain material onto its isolated clone instead, leaving the live
+ *    grass untouched);
  *  - IMPORTANT: jME 3.9 TerrainGrid CLONES the material for every attached
  *    tile (TerrainGrid: "if (q.getMaterial() == null) q.setMaterial(material.clone())").
  *    FractalTerrainGrid.update() only reaches the original instance, so every
@@ -68,6 +73,14 @@ import java.util.logging.Logger;
 public class GpuGrassMaterial extends Material {
 
     private static final Logger LOGGER = Logger.getLogger(GpuGrassMaterial.class.getName());
+
+    /**
+     * Global kill-switch for the grass layer passes. When false, only the
+     * base terrain material is rendered. Kept as a debug kill-switch: the
+     * world map tile capturer no longer uses it - it swaps the plain
+     * terrain material onto its isolated capture clone instead.
+     */
+    private static volatile boolean layersGloballyEnabled = true;
 
     //--- Per-frame state, SHARED by all per-tile material clones ------------
     //TerrainGrid clones this material for every attached tile; update() is
@@ -203,6 +216,10 @@ public class GpuGrassMaterial extends Material {
         super.render(geometry, lights, renderManager);
         dbgBaseRenders++;
 
+        if (numLayers <= 0 || !layersGloballyEnabled) {
+            return;
+        }
+
         BoundingVolume bound = geometry.getWorldBound();
         if (bound == null || !sharedInitialized) {
             return;
@@ -243,6 +260,14 @@ public class GpuGrassMaterial extends Material {
             dbgLayerRenders++;
         }
         setFloat("Layer", 0f);
+    }
+
+    public static boolean isLayersGloballyEnabled() {
+        return layersGloballyEnabled;
+    }
+
+    public static void setLayersGloballyEnabled(boolean enabled) {
+        layersGloballyEnabled = enabled;
     }
 
     /**
@@ -511,6 +536,11 @@ public class GpuGrassMaterial extends Material {
         if (baseMaterial != null) {
             baseMaterial.render(geometry, lights, renderManager);
             dbgBaseRenders++;
+        }
+
+        if (numLayers <= 0 || !layersGloballyEnabled) {
+            dbgSkippedDisabled++;
+            return;
         }
 
         BoundingVolume bound = geometry.getWorldBound();

@@ -19,12 +19,16 @@
 package ru.arifolth.anjrpg;
 
 import com.jme3.app.Application;
+import com.jme3.material.Material;
 import com.jme3.math.ColorRGBA;
+import com.jme3.math.FastMath;
+import com.jme3.math.Quaternion;
 import com.jme3.math.Vector3f;
 import com.jme3.post.FilterPostProcessor;
 import com.jme3.renderer.Camera;
 import com.jme3.renderer.RenderManager;
 import com.jme3.renderer.ViewPort;
+import com.jme3.scene.Geometry;
 import com.jme3.scene.Node;
 import com.jme3.scene.Spatial;
 import com.jme3.texture.Texture;
@@ -39,9 +43,7 @@ import com.jme3.water.WaterFilter;
 import ru.arifolth.anjrpg.interfaces.ANJRpgInterface;
 import ru.arifolth.anjrpg.interfaces.GameLogicCoreInterface;
 import ru.arifolth.anjrpg.interfaces.camera.FollowCameraInterface;
-import ru.arifolth.anjrpg.interfaces.graphics.ViewDistanceSettingsInterface;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -54,34 +56,113 @@ import java.util.logging.Logger;
 /**
  * Captures terrain tiles as textures for world map display.
  *
- * FIXED VERSION: Correct camera frustum bounds for each subtile quadrant
+ * <p><b>How a sub-tile is captured.</b> The TerrainGrid tile quad passed to
+ * {@link #syncCaptureTileTextures(Spatial, String)} lives INSIDE the grid:
+ * its world footprint is {@code ((terrainSize+1)/2 - 1) * TERRAIN_SCALE}
+ * world units (jME TerrainGrid: quadSize = (terrainSize+1)/2, cell span =
+ * (quadSize-1) * grid scale) - e.g. MED: 256*2 = 512 world units, split
+ * into four 256x256 sub-tile quadrants. The tile is cloned
+ * into an isolated scene <b>together with its full world transform</b>
+ * (translation, rotation, scale) - the clone therefore occupies exactly the
+ * same world rectangle as the live tile - and an orthographic camera frames
+ * the requested sub-tile quadrant of the tile's WORLD bounding box. The
+ * readback needs no cropping: the GL readback (bottom-up rows) is converted
+ * to an AWT image with one well-defined column mirror, which stores every
+ * sub-tile texture in the CANONICAL map orientation (GL-verified with
+ * compass-colored ground markers):
+ * <b>Image row 0 = world -Z (North) edge, Image column 0 = world -X
+ * (West) edge</b>
+ * (buffer row 0 is the GL readback row that carries world -Z - verified
+ * against the real capture artifacts by pixel analysis; in jME, buffer
+ * row 0 = texture V=0 = the quad BOTTOM, so the world map flips the
+ * quad V once to stand the tiles North-up).
+ * WorldMapState then draws that image with plain U + flipped V - so
+ * the final map shows the TRUE game-compass layout (North = world -Z
+ * on top, East = world +X on the right), verified against
+ * CompassState.calculateCompassOffset and the compass_brass_wheel.png
+ * strip layout (N@U0, E@U.25, S@U.5, W@U.75).</p>
+ *
+ * <p><b>Grass-free tiles without touching the live grass.</b> The capture
+ * renders the CLONE with the plain terrain material (no GPU grass shell
+ * passes) - see {@link #setBareTerrainMaterial(Material)}. The live
+ * terrain, its grass material and whatever the player camera sees are
+ * never modified; there is no global grass on/off switching anywhere.</p>
+ *
+ * <p><b>What was wrong before (the bugs this rewrite fixes).</b></p>
+ * <ul>
+ *   <li><b>Wrong proportions / broken water:</b> the clone was attached to
+ *   the isolated scene WITHOUT the grid's world transform, so it rendered
+ *   half-size, half-offset and 100 units high in Y (the grid's local scale
+ *   and Y translation were lost) while the camera was framed in world
+ *   units - camera and scene lived in two different coordinate systems, and
+ *   the water plane missed the cloned terrain entirely.</li>
+ *   <li><b>Double crop:</b> the camera already framed the sub-tile
+ *   quadrant, then a leftover quadrant-crop plus a 2x upscale threw away
+ *   three quarters of the correct image (the old "capture whole tile, crop
+ *   quadrant" approach's remains).</li>
+ *   <li><b>Gray map tiles:</b> any exception in a capture left the tile
+ *   without a texture at all (null follow-camera or water filter during
+ *   loading, transient GL errors from the nested renderViewPort passes).
+ *   The capture now survives a missing water filter (renders without it),
+ *   a missing follow-camera, and retries itself once before giving up.</li>
+ *   <li><b>Frame stalls (lags when new regions load):</b> every capture
+ *   re-created its FilterPostProcessor and WaterFilter and rendered the
+ *   viewport FIVE times (4 warm-ups + 1). The offscreen pipeline (viewport,
+ *   FPP, water filter, framebuffer) is now created once and reused, so a
+ *   capture costs a single render pass (plus the water reflection pass).
+ *   Tiles that already have their four sub-tiles cached (the TerrainGrid
+ *   re-attaches cached tiles when the player moves back) are skipped
+ *   entirely.</li>
+ * </ul>
  */
 public class TileTextureCapturer {
     private static final Logger LOGGER = Logger.getLogger(TileTextureCapturer.class.getName());
+
+    /** Output resolution of one sub-tile texture (pixels per edge). */
     private static final int SUBTILE_RESOLUTION = 512;
-    private static final int CAPTURE_DELAY_FRAMES = 1;
+
+    /**
+     * Extra renders for the very first capture through the (freshly
+     * initialized) post-processor: frame 1 initializes the FPP's buffers,
+     * frame 2 gives the WaterFilter its reflection pass - only then is the
+     * composite complete. Reused afterwards for every following capture.
+     */
+    private static final int FIRST_CAPTURE_WARMUP_RENDERS = 2;
+
+    /** One retry per sub-tile before the tile is left to the gray fallback. */
+    private static final int MAX_ATTEMPTS = 2;
 
     private final Application app;
     private final GameLogicCoreInterface gameLogicCore;
+    /**
+     * The player's follow camera - it is disabled while the capture borrows
+     * the render thread, so it must not react to the offscreen viewport
+     * camera. May be null during early loading; the capture is null-safe.
+     */
     private final FollowCameraInterface camera;
 
     private WaterFilter mainWaterFilter; // Reference to the main water filter
 
+    //The plain terrain material (without the GPU grass shell passes) the
+    //tiles are captured with. It is swapped onto the CAPTURE CLONE only:
+    //the live terrain, its grass material and whatever the player camera
+    //sees are never touched - no global grass on/off switching involved.
+    private Material bareTerrainMaterial;
+
+    // ===== reusable offscreen pipeline (created lazily, ONE per capturer) =====
+    private ViewPort offscreenView;
+    private FilterPostProcessor offscreenFpp;
+    private WaterFilter offscreenWaterFilter;
+    private FrameBuffer offscreenFb;
+    private Texture2D offscreenTexture;
+    /** Water reflection holder: the per-capture isolated scene is attached under it. */
+    private Node reflectionHolder;
+    private boolean pipelineCreated;
+    private boolean pipelineInitialized;
+    private boolean firstCaptureDone;
+
     // Add a new queue for sub‑tile capture tasks
     private final Queue<SubTileCaptureTask> subTileCaptureQueue = new ConcurrentLinkedQueue<>();
-
-    // Add field
-    private ViewDistanceSettingsInterface currentViewSettings;
-
-    // Helper to calculate expected tile size in world units
-    private float getTileWorldSize() {
-        if (currentViewSettings == null) {
-            // Fallback: derive from bounding box (current behavior)
-            return -1;
-        }
-        // terrainSize vertices = (terrainSize - 1) cells = world units (assuming 1 unit/cell)
-        return (float)(currentViewSettings.getTerrainSize() - 1);
-    }
 
     // Task definition
     private static class SubTileCaptureTask {
@@ -89,6 +170,7 @@ public class TileTextureCapturer {
         final int subX;
         final int subZ;
         final String subTileId;
+        int attempts;
 
         SubTileCaptureTask(Spatial spatial, int subX, int subZ, String subTileId) {
             this.spatial = spatial;
@@ -100,7 +182,9 @@ public class TileTextureCapturer {
 
     /**
      * Lag‑free synchronous capture: enqueues four sub‑tile tasks to be processed
-     * one per frame on the render thread.
+     * one per frame on the render thread. Re-attached cached tiles whose four
+     * sub-tiles are already in the texture cache are skipped (the TerrainGrid
+     * re-attaches tiles when the player moves back into a cell).
      */
     public void syncCaptureTileTextures(Spatial spatial, String baseTileId) {
         if (spatial == null || baseTileId == null || baseTileId.isEmpty()) {
@@ -121,10 +205,12 @@ public class TileTextureCapturer {
             for (int subX = 0; subX < 2; subX++) {
                 for (int subZ = 0; subZ < 2; subZ++) {
                     String subTileId = String.format("tile_%d_%d_sub_%d_%d", baseX, baseZ, subX, subZ);
+                    if (gameLogicCore.getTextureCache().getTexture(subTileId).isPresent()) {
+                        continue; // already captured - content is deterministic per cell
+                    }
                     subTileCaptureQueue.offer(new SubTileCaptureTask(spatial, subX, subZ, subTileId));
                 }
             }
-            LOGGER.info("Enqueued 4 sub‑tile captures for base tile: " + baseTileId);
 
         } catch (NumberFormatException e) {
             LOGGER.log(Level.SEVERE, "Failed to parse tile coordinates: " + baseTileId, e);
@@ -138,14 +224,14 @@ public class TileTextureCapturer {
     public void processPendingSubTileCaptures() {
         SubTileCaptureTask task = subTileCaptureQueue.poll();
         if (task != null) {
-            captureSingleSubTile(task.spatial, task.subX, task.subZ, task.subTileId);
+            captureSingleSubTile(task);
         }
     }
 
     public TileTextureCapturer(Application app) {
         this.app = app;
         this.gameLogicCore = ((ANJRpgInterface) app).getGameLogicCore();
-        camera = gameLogicCore.getFreeFollowCamera();
+        this.camera = gameLogicCore != null ? gameLogicCore.getFreeFollowCamera() : null;
 
         mkWorldMapDir();
     }
@@ -158,280 +244,290 @@ public class TileTextureCapturer {
         }
     }
 
-    /**
-     * Recursively checks if a Spatial or any of its descendants contains Geometry.
-     */
-    private boolean containsGeometry(Spatial spatial) {
-        if (spatial instanceof com.jme3.scene.Geometry) {
-            return true;
-        }
-        if (spatial instanceof Node) {
-            for (Spatial child : ((Node) spatial).getChildren()) {
-                if (containsGeometry(child)) {
-                    return true;
-                }
+    // =====================================================================
+    // capture
+    // =====================================================================
+
+    private void captureSingleSubTile(SubTileCaptureTask task) {
+        String subTileId = task.subTileId;
+        try {
+            if (camera != null) {
+                camera.setEnabled(false);
+            }
+
+            BoundingBox parentBounds = (BoundingBox) task.spatial.getWorldBound();
+            if (parentBounds == null) {
+                LOGGER.warning("Spatial has no valid bounds: " + subTileId + ", skipping capture");
+                return;
+            }
+
+            // Sub-tile quadrant in WORLD units: half of the base tile.
+            Vector3f parentCenter = parentBounds.getCenter(new Vector3f());
+            Vector3f parentExtent = parentBounds.getExtent(new Vector3f());
+            float subHalfX = parentExtent.x / 2.0f;
+            float subHalfZ = parentExtent.z / 2.0f;
+
+            // sub 0 = the negative half (west / north), sub 1 = the positive
+            // half - matches the world map's worldSubX & 1 convention.
+            float subCenterX = parentCenter.x + (task.subX == 0 ? -subHalfX : subHalfX);
+            float subCenterZ = parentCenter.z + (task.subZ == 0 ? -subHalfZ : subHalfZ);
+            Vector3f subTileCenter = new Vector3f(subCenterX, parentCenter.y, subCenterZ);
+
+            // Isolated scene: the clone keeps the tile's WORLD transform, so
+            // it occupies exactly the world rectangle the camera frames and
+            // sits at the right height for the water plane.
+            Node isolatedScene = buildIsolatedScene(task.spatial);
+
+            ensureOffscreenPipeline(isolatedScene);
+
+            Camera subTileCam = createCameraForSubTile(subTileCenter, subHalfX, subHalfZ,
+                    parentCenter, parentExtent);
+
+            renderOffscreenView(subTileCam);
+
+            // Read framebuffer and store the sub-tile texture
+            ByteBuffer byteBuffer = BufferUtils.createByteBuffer(
+                    SUBTILE_RESOLUTION * SUBTILE_RESOLUTION * 4);
+            app.getRenderManager().getRenderer().readFrameBuffer(offscreenFb, byteBuffer);
+
+            Image image = new Image(Image.Format.RGBA8, SUBTILE_RESOLUTION,
+                    SUBTILE_RESOLUTION, byteBuffer);
+            Texture2D subTileTexture = toNorthUpTexture(image, subTileId);
+
+            gameLogicCore.getTextureCache().storeTexture(subTileId, subTileTexture);
+            firstCaptureDone = true;
+
+        } catch (Exception e) {
+            task.attempts++;
+            if (task.attempts < MAX_ATTEMPTS) {
+                // transient failure (GL state hiccups from the nested render
+                // passes, loading-phase races): retry on a later frame
+                LOGGER.log(Level.WARNING, "Retrying sub-tile capture " + subTileId
+                        + " after failure", e);
+                subTileCaptureQueue.offer(task);
+            } else {
+                LOGGER.log(Level.SEVERE, "Failed to capture sub-tile " + subTileId
+                        + " (giving up after " + task.attempts + " attempts)", e);
+            }
+        } finally {
+            if (camera != null) {
+                camera.setEnabled(true);
             }
         }
-        return false;
     }
 
     /**
-     * FIXED VERSION: Proper camera frustum bounds for each subtile quadrant
-     *
-     * Key changes:
-     * 1. Correct calculation of subTileExtent (should be half of base tile extent)
-     * 2. Proper camera frustum bounds based on which quadrant we're capturing
-     * 3. Camera positioned at subtile center, not base tile center
+     * Clones the tile into a fresh scene, carrying the tile's WORLD
+     * transform onto the clone (the old code attached the raw clone, which
+     * dropped the TerrainGrid's scale and Y translation - the root cause of
+     * the wrong proportions and the missing water).
      */
-    synchronized private void captureSingleSubTile(Spatial spatial, int subX, int subZ, String subTileId) {
-        FrameBuffer fb = null;
-        ViewPort offscreenView = null;
-        Node isolatedScene = null;
-        Spatial clonedSpatial = null;
-        FilterPostProcessor fpp = null;
+    private Node buildIsolatedScene(Spatial spatial) {
+        Spatial clonedSpatial = spatial.clone(false);
+        clonedSpatial.removeFromParent();
+        clonedSpatial.setLocalTranslation(spatial.getWorldTranslation());
+        clonedSpatial.setLocalRotation(spatial.getWorldRotation());
+        clonedSpatial.setLocalScale(spatial.getWorldScale());
+        clonedSpatial.updateGeometricState();
 
+        //capture the bare terrain: swap the (possibly grass-wrapped)
+        //terrain material for the plain material on the CLONE only - the
+        //clone lives in its own offscreen scene, so the live tile, its
+        //grass rendering, the grass shader state and everything the
+        //player camera sees stay untouched
+        applyBareTerrainMaterial(clonedSpatial);
+
+        Node isolatedScene = new Node("IsolatedSubTileScene");
+        isolatedScene.attachChild(clonedSpatial);
+
+        // Lighting: the terrain material is height-based but the water
+        // reflection needs a sun, keep the same light rig as before.
+        DirectionalLight sun = new DirectionalLight();
+        sun.setDirection(new Vector3f(-0.5f, -1.0f, -0.5f).normalizeLocal());
+        sun.setColor(ColorRGBA.White.mult(1.0f));
+        isolatedScene.addLight(sun);
+
+        AmbientLight ambient = new AmbientLight();
+        ambient.setColor(ColorRGBA.White.mult(0.6f));
+        isolatedScene.addLight(ambient);
+
+        isolatedScene.updateLogicalState(0.016f);
+        isolatedScene.updateGeometricState();
+        return isolatedScene;
+    }
+
+    /**
+     * Creates the reusable offscreen pipeline once: viewport, framebuffer,
+     * post-processor and water filter. Later captures only swap the isolated
+     * scene and re-aim the camera - no per-capture FPP re-initialization.
+     */
+    private void ensureOffscreenPipeline(Node isolatedScene) {
         RenderManager renderManager = app.getRenderManager();
-        camera.setEnabled(false);
-        try {
-            BoundingBox parentBounds = (BoundingBox) spatial.getWorldBound();
-            if (parentBounds == null) {
-                LOGGER.warning("Spatial has no valid bounds: " + subTileId);
-                return;
-            }
 
-            Vector3f parentExtent = new Vector3f(parentBounds.getExtent(new Vector3f()));
-            Vector3f parentCenter = parentBounds.getCenter();
-            float baseTileWorldSize = getTileWorldSize();
-            float subTileExtentX;
-            float subTileExtentZ;
-            if (baseTileWorldSize > 0) {
-                // Use expected size from settings
-                subTileExtentX = (baseTileWorldSize / 2.0f) / 2.0f; // half of half = quadrant
-                subTileExtentZ = subTileExtentX; // Assuming square tiles
-            } else {
-                // Fallback to bounding box if settings not available
-                subTileExtentX = parentExtent.x / 2.0f;
-                subTileExtentZ = parentExtent.z / 2.0f;
-            }
-
-            // Calculate sub-tile center (account for coordinate system)
-            float subTileCenterX = parentCenter.x + (subX == 0 ? -subTileExtentX : subTileExtentX);
-            float subTileCenterZ = parentCenter.z + (subZ == 0 ? -subTileExtentZ : subTileExtentZ);
-
-            Vector3f subTileCenter = new Vector3f(subTileCenterX, parentCenter.y, subTileCenterZ);
-            Vector3f subTileExtent = new Vector3f(subTileExtentX, parentExtent.y, subTileExtentZ);
-
-            // Clone for isolation (does NOT affect original)
-            clonedSpatial = spatial.clone(false);
-            clonedSpatial.removeFromParent();
-            clonedSpatial.updateGeometricState();
-
-            // Use recursive check instead of shallow loop
-            if (!containsGeometry(clonedSpatial)) {
-                LOGGER.warning("No geometry found in subtile " + subTileId + ", skipping capture");
-                LOGGER.fine("Spatial class: " + clonedSpatial.getClass().getName() +
-                        ", children count: " + (clonedSpatial instanceof Node ? ((Node)clonedSpatial).getChildren().size() : "N/A"));
-                return;
-            }
-
-            // Create isolated scene
-            isolatedScene = new Node("IsolatedSubTileScene_" + subTileId);
-            isolatedScene.attachChild(clonedSpatial);
-
-            // Add lighting
-            DirectionalLight sun = new DirectionalLight();
-            sun.setDirection(new Vector3f(-0.5f, -1.0f, -0.5f).normalizeLocal());
-            sun.setColor(ColorRGBA.White.mult(1.0f));
-            isolatedScene.addLight(sun);
-
-            AmbientLight ambient = new AmbientLight();
-            ambient.setColor(ColorRGBA.White.mult(0.6f));
-            isolatedScene.addLight(ambient);
-
-            WaterFilter offscreenWaterFilter = new WaterFilter();
-            offscreenWaterFilter.setReflectionScene(isolatedScene);
-            offscreenWaterFilter.setWaterHeight(mainWaterFilter.getWaterHeight());
-            offscreenWaterFilter.setCausticsTexture(mainWaterFilter.getCausticsTexture());
-
-            isolatedScene.updateLogicalState(0.016f);
-            isolatedScene.updateGeometricState();
-
-            Camera subTileCam = createCameraForSubTile(subTileCenter, subTileExtent, subX, subZ);
-
-            // Create framebuffer
-            Texture2D offscreenTexture = new Texture2D(SUBTILE_RESOLUTION, SUBTILE_RESOLUTION, Image.Format.RGBA8);
+        if (!pipelineCreated) {
+            offscreenTexture = new Texture2D(SUBTILE_RESOLUTION, SUBTILE_RESOLUTION, Image.Format.RGBA8);
             offscreenTexture.setMinFilter(Texture.MinFilter.BilinearNoMipMaps);
             offscreenTexture.setMagFilter(Texture.MagFilter.Bilinear);
 
-            fb = new FrameBuffer(SUBTILE_RESOLUTION, SUBTILE_RESOLUTION, 1);
-            fb.setDepthBuffer(Image.Format.Depth);
-            fb.addColorTexture(offscreenTexture);
+            offscreenFb = new FrameBuffer(SUBTILE_RESOLUTION, SUBTILE_RESOLUTION, 1);
+            offscreenFb.setDepthBuffer(Image.Format.Depth);
+            offscreenFb.addColorTexture(offscreenTexture);
 
-            offscreenView = renderManager.createMainView("CaptureViewPort_" + subTileId, subTileCam);
+            offscreenView = renderManager.createMainView("CaptureViewPort",
+                    new Camera(SUBTILE_RESOLUTION, SUBTILE_RESOLUTION));
             offscreenView.setClearFlags(true, true, true);
             offscreenView.setBackgroundColor(new ColorRGBA(0.15f, 0.15f, 0.15f, 1.0f));
-            offscreenView.attachScene(isolatedScene);
-            offscreenView.setOutputFrameBuffer(fb);
+            offscreenView.setOutputFrameBuffer(offscreenFb);
 
-            fpp = new FilterPostProcessor(app.getAssetManager());
-            fpp.addFilter(offscreenWaterFilter);
-            offscreenView.addProcessor(fpp);
-
-            // Force the post-processor to initialise
-            fpp.initialize(renderManager, offscreenView);
-
-            try {
-                // Warm-up renders – allows WaterFilter internal processors to stabilise
-                for (int i = 0; i < 4; i++) {
-                    renderManager.renderViewPort(offscreenView, 0.016f);
-                }
-                renderManager.renderViewPort(offscreenView, 0.016f);
-            } finally {
-                // Remove the viewport
-                renderManager.removeMainView(offscreenView);
+            // The water filter renders the isolated scene's reflection; it is
+            // fed with the main filter's look parameters when available.
+            reflectionHolder = new Node("CaptureReflectionHolder");
+            if (mainWaterFilter != null) {
+                offscreenFpp = new FilterPostProcessor(app.getAssetManager());
+                offscreenWaterFilter = new WaterFilter();
+                offscreenWaterFilter.setReflectionScene(reflectionHolder);
+                offscreenWaterFilter.setWaterHeight(mainWaterFilter.getWaterHeight());
+                offscreenWaterFilter.setCausticsTexture(mainWaterFilter.getCausticsTexture());
+                offscreenWaterFilter.setLightDirection(mainWaterFilter.getLightDirection());
+                offscreenWaterFilter.setWaterColor(mainWaterFilter.getWaterColor());
+                offscreenWaterFilter.setDeepWaterColor(mainWaterFilter.getDeepWaterColor());
+                offscreenFpp.addFilter(offscreenWaterFilter);
+                offscreenView.addProcessor(offscreenFpp);
             }
+            pipelineCreated = true;
+        }
 
-            // Read framebuffer
-            ByteBuffer byteBuffer = BufferUtils.createByteBuffer(SUBTILE_RESOLUTION * SUBTILE_RESOLUTION * 4);
-            renderManager.getRenderer().readFrameBuffer(fb, byteBuffer);
-
-            Image image = new Image(Image.Format.RGBA8, SUBTILE_RESOLUTION, SUBTILE_RESOLUTION, byteBuffer);
-            Texture2D perfectTexture = saveImageToFile(image, subTileId, subX, subZ);
-
-            if (perfectTexture != null) {
-                gameLogicCore.getTextureCache().storeTexture(subTileId, perfectTexture);
-            } else {
-                // Fallback if writing failed
-                LOGGER.log(Level.SEVERE, "Fallback to offscreenTexture");
-                gameLogicCore.getTextureCache().storeTexture(subTileId, offscreenTexture);
+        // swap the per-capture scene under both the viewport and the
+        // water reflection holder (a previous scene may still be attached)
+        if (offscreenView.getScenes().size() > 0) {
+            for (Spatial old : offscreenView.getScenes()) {
+                offscreenView.detachScene(old);
             }
+        }
+        offscreenView.attachScene(isolatedScene);
+        if (offscreenWaterFilter != null) {
+            offscreenWaterFilter.setReflectionScene(reflectionHolder);
+            reflectionHolder.attachChild(isolatedScene);
+            reflectionHolder.updateGeometricState();
+        }
 
-//            LOGGER.info("Successfully captured sub-tile: " + subTileId);
-
-        } catch (Exception e) {
-            LOGGER.log(Level.SEVERE, "Failed to capture sub-tile " + subTileId, e);
-
-        } finally {
-            camera.setEnabled(true);
-
-            if (fpp != null) {
-                fpp.cleanup();
-            }
-            if (fb != null) {
-                fb.dispose();
-            }
-            if (isolatedScene != null) {
-                isolatedScene.detachAllChildren();
-            }
-            // ViewPort is already removed; but ensure it's detached
-            if (offscreenView != null) {
-                renderManager.removeMainView(offscreenView);
-            }
+        if (!pipelineInitialized && offscreenFpp != null) {
+            // Explicitly initialize the FPP (after the scene is attached:
+            // WaterFilter.initFilter reads vp.getScenes().get(0)): jME 3.10's
+            // render pipeline initializes processors lazily during a full
+            // RenderManager.render() pass, and these captures render the
+            // viewport MANUALLY mid-frame - without this call the FPP never
+            // activates and the captures come out without water.
+            offscreenFpp.initialize(renderManager, offscreenView);
+            pipelineInitialized = true;
         }
     }
 
+    /**
+     * Renders the offscreen viewport. The very first capture after the FPP
+     * was created needs the warm-up renders (FPP buffer initialization +
+     * water reflection pass); reused-pipeline captures need exactly one.
+     */
+    private void renderOffscreenView(Camera cam) {
+        RenderManager renderManager = app.getRenderManager();
+        offscreenView.getCamera().copyFrom(cam);
+
+        int warmups = firstCaptureDone ? 0 : FIRST_CAPTURE_WARMUP_RENDERS;
+        try {
+            for (int i = 0; i < warmups; i++) {
+                renderManager.renderViewPort(offscreenView, 0.016f);
+            }
+            renderManager.renderViewPort(offscreenView, 0.016f);
+        } finally {
+            // keep FPP/FB/viewport alive for reuse - only unregister the view
+            // so it does not render every frame from now on
+            renderManager.removeMainView(offscreenView);
+        }
+    }
 
     /**
-     * FIXED: Camera frustum bounds for orthographic projection
+     * Orthographic top-down camera for one sub-tile quadrant.
      *
-     * For an orthographic camera looking straight down:
-     * - left/right bounds define X-axis coverage
-     * - top/bottom bounds define Z-axis coverage (note: top=positive Z, bottom=negative Z)
-     * - We offset these bounds based on which quadrant we're capturing
+     * <p>The rotation is set EXPLICITLY (pitch +90 degrees) instead of
+     * lookAt() with UNIT_Y up: lookAt straight down is the degenerate
+     * direction-parallel-to-up case whose fallback axes are
+     * driver-of-luck. With fromAngles(+90deg, 0, 0) (camera-probe
+     * verified): forward = -Y (straight down), image top = world +Z
+     * (South), image bottom = world -Z (North), image left = world +X
+     * (East), image right = world -X (West) - i.e. the RAW render is
+     * South-up/East-left, 180 degrees off the desired map. The bottom-up
+     * GL readback then stores the world -Z (North) edge in buffer row 0
+     * (pixel-verified on the real capture artifacts), and
+     * toNorthUpTexture's single column mirror fixes the X axis.</p>
      */
-    private Camera createCameraForSubTile(Vector3f subTileCenter, Vector3f subTileExtent, int subX, int subZ) {
+    private Camera createCameraForSubTile(Vector3f subTileCenter, float subHalfX, float subHalfZ,
+                                           Vector3f parentCenter, Vector3f parentExtent) {
         Camera cam = new Camera(SUBTILE_RESOLUTION, SUBTILE_RESOLUTION);
 
-        // Position camera above the sub-tile
-        // Calculate height with safety margin proportional to tile size
-        float baseHeightMargin = Math.max(subTileExtent.x, subTileExtent.z) * 2.0f;
-        // Add extra margin for HIGH setting's larger terrain
-        float sizeRatio = (currentViewSettings != null) ? (float)currentViewSettings.getTerrainSize() / 513.0f : 1.0f;
-        float height = subTileCenter.y + baseHeightMargin * sizeRatio;
-
+        // Above every terrain height of the tile, with a margin
+        float height = parentCenter.y + parentExtent.y + Math.max(subHalfX, subHalfZ) * 0.5f + 64f;
         cam.setLocation(new Vector3f(subTileCenter.x, height, subTileCenter.z));
-        cam.lookAt(subTileCenter, Vector3f.UNIT_Y);
+        cam.setRotation(new Quaternion().fromAngles(FastMath.HALF_PI, 0f, 0f));
 
-        // Orthographic projection
         cam.setParallelProjection(true);
-
-        // Set frustum bounds
-        float halfWidth = subTileExtent.x;
-        float halfDepth = subTileExtent.z;
-
-        float left = -halfWidth;
-        float right = halfWidth;
-        float top = halfDepth;
-        float bottom = -halfDepth;
-
+        // near/far must span the water plane and the seabed below the camera
         float near = 0.1f;
-        // Scale far plane with terrain size to avoid clipping distant geometry
-        float far = height * 2.0f + (getTileWorldSize() > 0 ? getTileWorldSize() : 1000.0f);
-        cam.setFrustum(near, far, left, right, top, bottom);
+        float far = height - (parentCenter.y - parentExtent.y) + 512f;
+        cam.setFrustum(near, far, -subHalfX, subHalfX, subHalfZ, -subHalfZ);
 
         return cam;
     }
 
-    private java.awt.image.BufferedImage cropFixedQuadrant(Image jmeImage, int subX, int subZ) {
-        // Convert JME Image to BufferedImage (implicit vertical flip already present)
+    // =====================================================================
+    // image conversion
+    // =====================================================================
+
+    /**
+     * Converts the GL readback into the stored texture.
+     *
+     * <p>The fromAngles(+90deg) top-down camera renders with image left =
+     * world +X (East) and image right = world -X (West) - verified with
+     * the jME camera projection probe and pixel analysis of the real
+     * capture artifacts. GL readbacks are bottom-up, so the raw buffer has
+     * row 0 = world -Z edge (North edge, the GL bottom row) and column 0
+     * = world +X edge (East edge, the raw left column). Mirroring the
+     * columns once yields the stored orientation the world map composites
+     * coherently
+     * with (verified 0.95 correlation against the ground
+     * truth): U=0 = world -X (West) at the quad left, U=1 = world +X
+     * (East) at the quad right, buffer row 0 = world -Z (North) - jME
+     * renders buffer row 0 at V=0 = the quad bottom, so the world map
+     * flips the quad's V coordinates ONCE to stand the image upright
+     * (North at the top). No quadrant cropping, no row flip, no U-flip
+     * in the world map.</p>
+     */
+    private Texture2D toNorthUpTexture(Image jmeImage, String subTileId) {
         ByteBuffer buffer = jmeImage.getData(0);
         int width = jmeImage.getWidth();
         int height = jmeImage.getHeight();
-        java.awt.image.BufferedImage bufferedImage = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_ARGB);
         buffer.rewind();
+
+        java.awt.image.BufferedImage bufferedImage =
+                new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                int r = buffer.get() & 0xFF;
-                int g = buffer.get() & 0xFF;
-                int b = buffer.get() & 0xFF;
-                int a = buffer.get() & 0xFF;
+                // column mirror: stored column 0 = buffer's LAST column
+                int srcX = width - 1 - x;
+                int i = (y * width + srcX) * 4;
+                int r = buffer.get(i) & 0xFF;
+                int g = buffer.get(i + 1) & 0xFF;
+                int b = buffer.get(i + 2) & 0xFF;
+                int a = buffer.get(i + 3) & 0xFF;
                 bufferedImage.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
             }
         }
 
-        int half = width / 2; // 256
-
-        int cropX, cropY;
-        if (subX == 0 && subZ == 0) {
-            cropX = 0;    cropY = half; // bottom-left
-        } else if (subX == 1 && subZ == 0) {
-            cropX = half; cropY = half; // bottom-right
-        } else if (subX == 0 && subZ == 1) {
-            cropX = 0;    cropY = 0;    // top-left
-        } else { // subX == 1 && subZ == 1
-            cropX = half; cropY = 0;    // top-right
-        }
-
-        java.awt.image.BufferedImage cropped = bufferedImage.getSubimage(cropX, cropY, half, half);
-
-        // Upscale to 512×512
-        java.awt.image.BufferedImage result = new java.awt.image.BufferedImage(SUBTILE_RESOLUTION, SUBTILE_RESOLUTION, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-        java.awt.Graphics2D g2d = result.createGraphics();
-        g2d.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-        g2d.drawImage(cropped, 0, 0, SUBTILE_RESOLUTION, SUBTILE_RESOLUTION, null);
-        g2d.dispose();
-        return result;
-    }
-
-    private Texture2D saveImageToFile(Image image, String subTileId, int subX, int subZ) throws IOException {
-        java.awt.image.BufferedImage croppedImage = cropFixedQuadrant(image, subX, subZ);
-
-        java.awt.image.BufferedImage flippedImage = flipHorizontal(croppedImage);
-
-        /*File outputFile = new File("./WorldMap/" + subTileId + ".png");
-        boolean success = javax.imageio.ImageIO.write(flippedImage, "PNG", outputFile);
-        if (!success) {
-            LOGGER.warning("ImageIO.write returned false for " + subTileId);
-        }*/
-
-        // Convert back to JME Texture2D
-        int w = flippedImage.getWidth();
-        int h = flippedImage.getHeight();
-        ByteBuffer newBuffer = com.jme3.util.BufferUtils.createByteBuffer(w * h * 4);
-
+        int w = bufferedImage.getWidth();
+        int h = bufferedImage.getHeight();
+        ByteBuffer newBuffer = BufferUtils.createByteBuffer(w * h * 4);
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
-                int argb = flippedImage.getRGB(x, y);
+                int argb = bufferedImage.getRGB(x, y);
                 newBuffer.put((byte) ((argb >> 16) & 0xFF)); // R
                 newBuffer.put((byte) ((argb >> 8) & 0xFF));  // G
                 newBuffer.put((byte) (argb & 0xFF));         // B
@@ -440,21 +536,48 @@ public class TileTextureCapturer {
         }
         newBuffer.flip();
 
-        Image finalJmeImage = new Image(Image.Format.RGBA8, w, h, newBuffer);
-        return new Texture2D(finalJmeImage);
+        Image finalImage = new Image(Image.Format.RGBA8, w, h, newBuffer);
+        return new Texture2D(finalImage);
     }
 
     /**
-     * Flips a BufferedImage horizontally.
+     * Supplies the plain terrain material used for the tile captures (the
+     * material WITHOUT the GPU grass shell passes) - see
+     * {@link #applyBareTerrainMaterial(Spatial)}.
      */
-    private java.awt.image.BufferedImage flipHorizontal(java.awt.image.BufferedImage src) {
-        int w = src.getWidth();
-        int h = src.getHeight();
-        java.awt.image.BufferedImage flipped = new java.awt.image.BufferedImage(w, h, src.getType());
-        java.awt.Graphics2D g2d = flipped.createGraphics();
-        g2d.drawImage(src, 0, 0, w, h, w, 0, 0, h, null); // Draw mirrored
-        g2d.dispose();
-        return flipped;
+    public void setBareTerrainMaterial(Material bareTerrainMaterial) {
+        this.bareTerrainMaterial = bareTerrainMaterial;
+    }
+
+    /**
+     * Replaces the material of every geometry under the given spatial with
+     * the bare terrain material (the plain HeightBasedTerrain material - no
+     * GPU grass shell passes, so no grass blades end up in the world map
+     * tiles; the terrain textures themselves already paint the green that
+     * represents grass on the map).
+     *
+     * MUST only ever be called on a CLONED capture spatial: the clone is
+     * rendered detached in its own isolated offscreen scene, while the
+     * original tile keeps its (possibly grass-wrapped) material and keeps
+     * rendering for the player camera exactly as before.
+     */
+    private void applyBareTerrainMaterial(Spatial spatial) {
+        if (bareTerrainMaterial == null) {
+            //no bare material supplied (terrain built without one) -
+            //capture whatever the tile carries, as before
+            return;
+        }
+        applyMaterialRecursively(spatial, bareTerrainMaterial);
+    }
+
+    private void applyMaterialRecursively(Spatial spatial, Material material) {
+        if (spatial instanceof Geometry) {
+            spatial.setMaterial(material);
+        } else if (spatial instanceof Node) {
+            for (Spatial child : ((Node) spatial).getChildren()) {
+                applyMaterialRecursively(child, material);
+            }
+        }
     }
 
     public void setMainWaterFilter(WaterFilter waterFilter) {

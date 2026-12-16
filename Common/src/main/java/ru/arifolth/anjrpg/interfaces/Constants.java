@@ -244,8 +244,8 @@ public class Constants {
     // silhouette was approved with. The foothills' gentler multiplier
     // shifts their smooth rolling hills one to two levels coarser, which
     // their low curvature and the baked treeline make invisible.
-    public static final float DISTANT_MOUNTAINS_LOD_MULTIPLIER = 0.0683f;
-    public static final float DISTANT_FOOTHILLS_LOD_MULTIPLIER = 0.034f;
+    public static final float DISTANT_MOUNTAINS_LOD_MULTIPLIER = 0.683f;
+    public static final float DISTANT_FOOTHILLS_LOD_MULTIPLIER = 0.34f;
 
     // highest LOD level (inclusive) either ladder may select: the ring's
     // far band keeps the 192-world-unit vertex spacing it was approved

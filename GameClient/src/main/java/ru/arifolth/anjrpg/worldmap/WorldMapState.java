@@ -9,11 +9,11 @@
  *
  *     This program is distributed in the hope that it will be useful,
  *     but WITHOUT ANY WARRANTY; without even the implied warranty of
- *     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
  *     GNU General Public License for more details.
  *
  *     You should have received a copy of the GNU General Public License
- *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *     along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
 package ru.arifolth.anjrpg.worldmap;
@@ -34,7 +34,6 @@ import com.jme3.math.Vector2f;
 import com.jme3.math.Vector3f;
 import com.jme3.scene.*;
 import com.jme3.scene.shape.Quad;
-import com.jme3.scene.Mesh;
 import com.jme3.scene.VertexBuffer;
 import com.jme3.system.AppSettings;
 import com.jme3.util.BufferUtils;
@@ -42,6 +41,7 @@ import com.jme3.texture.Texture;
 import com.jme3.texture.Texture2D;
 import com.jme3.texture.Image;
 import ru.arifolth.anjrpg.interfaces.BindingConstants;
+import ru.arifolth.anjrpg.interfaces.Constants;
 import ru.arifolth.anjrpg.interfaces.GameLogicCoreInterface;
 import ru.arifolth.anjrpg.interfaces.MovementControllerInterface;
 import ru.arifolth.anjrpg.interfaces.graphics.ViewDistanceSettingsInterface;
@@ -50,20 +50,56 @@ import ru.arifolth.anjrpg.menu.SettingsUtils;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.logging.Logger;
 
+/**
+ * The world map overlay (M key).
+ *
+ * <p><b>ORIENTATION CONTRACT - probe-verified, do not "correct" again.</b>
+ * The game compass (CompassState.calculateCompassOffset + the
+ * compass_brass_wheel.png strip layout N@U0, E@U.25, S@U.5, W@U.75)
+ * defines the ONLY valid cardinal convention of this game:</p>
+ * <ul>
+ *   <li><b>North = world -Z</b> (map top), <b>South = world +Z</b> (map bottom),</li>
+ *   <li><b>East = world +X</b> (map right), <b>West = world -X</b> (map left).</li>
+ * </ul>
+ * <p>This matches the original cardinal POI placements in
+ * CompassState.addInitialPOIs (north at -Z, east at +X, south at +Z,
+ * west at -X). Any "correction" that assumes North=+Z / East=-X
+ * contradicts the compass and re-introduces the mirror bugs.</p>
+ *
+ * <p><b>Tile geometry.</b> jME TerrainGrid positions cell (i,j) at
+ * world i*(quadSize-1) - quarterSize with quadSize = (terrainSize+1)/2,
+ * so one grid cell spans (quadSize-1) * TERRAIN_SCALE_X world units
+ * (MED: 256*2 = 512) and contains FOUR captured sub-tile quadrants of
+ * cellSize/2 world units each (MED: 256). The sub-tile textures captured
+ * by TileTextureCapturer are exactly these quadrants, so the map's
+ * subquadrant size MUST be cellSize/2 - using (terrainSize-1)*scale
+ * doubled the subquadrant size: markers drifted 2x and the tileId
+ * anchoring requested the wrong cells.</p>
+ *
+ * <p><b>Marker gluing.</b> worldToScreen and the tile placement share the
+ * same continuous subquad coordinates: screenX grows with world +X
+ * (East right), screenY shrinks with world +Z (North/-Z at the top).
+ * The stored tile textures carry world -Z (North) in Image row 0; jME
+ * renders Image row 0 at V=0 = the quad bottom, so the tile quads flip
+ * their V coordinates once ({@link #flipVerticalTexCoords}) to stand
+ * the tiles upright - terrain, player and POI markers are then glued
+ * at zero offsets on a North-up/East-right map.</p>
+ */
 public class WorldMapState extends BaseAppState implements ActionListener, AnalogListener {
     private static final Logger LOGGER = Logger.getLogger(WorldMapState.class.getName());
 
-    // ========== CALIBRATION – adjust so triangle sits exactly on player ==========
-    // These values shift the entire world-to-screen mapping (in subquad units)
-    private static final float OFFSET_X_SUBQUADS = 2.0f;   // positive = right
-    private static final float OFFSET_Y_SUBQUADS = 2.0f;   // positive = up
-    // ============================================================================
+    // Calibration offsets (subquad units) applied to the world-to-screen
+    // mapping. ZERO: tiles, markers and world coordinates share one
+    // probe-verified mapping (see the class javadoc) - no offsets needed.
+    private static final float OFFSET_X_SUBQUADS = 0.0f;
+    private static final float OFFSET_Y_SUBQUADS = 0.0f;
 
     private static final String TOGGLE_MAP = "TOGGLE_MAP";
     private static final String ESCAPE_MAP = "ESCAPE_MAP";
@@ -116,12 +152,23 @@ public class WorldMapState extends BaseAppState implements ActionListener, Analo
         this.viewDistanceSettings = SettingsUtils.getViewDistanceSettings(gameLogicCore.getApp().getContext().getSettings());
 
         if (viewDistanceSettings != null) {
-            quadSizeWorld = viewDistanceSettings.getTerrainSize() - 1;
+            // jME TerrainGrid cell geometry (verified against the engine's
+            // TerrainGrid.attachQuadAt: cell (i,j) translation =
+            // i*(quadSize-1) - quarterSize with quadSize = (terrainSize+1)/2):
+            // one grid cell spans (quadSize-1) * TERRAIN_SCALE_X world units
+            // and contains FOUR captured sub-tile quadrants of cellSize/2
+            // each (MED: cell 512, sub-tile 256). Using (terrainSize-1)*scale
+            // doubled the subquadrant size: markers drifted 2x and the
+            // tileId anchoring broke - the +2/+2 "calibration" of the old
+            // code was patching exactly this mistake.
+            int quadSizeVertices = (viewDistanceSettings.getTerrainSize() + 1) >> 1;
+            quadSizeWorld = (quadSizeVertices - 1) * Constants.TERRAIN_SCALE_X;
             subquadSizeWorld = quadSizeWorld / 2f;
             LOGGER.info("WorldMapState: quadSizeWorld=" + quadSizeWorld + ", subquadSizeWorld=" + subquadSizeWorld);
         } else {
-            quadSizeWorld = 512f;
-            subquadSizeWorld = 256f;
+            // MED preset equivalent: terrainSize 513 -> cell 512, subquad 256
+            quadSizeWorld = 256f * Constants.TERRAIN_SCALE_X;
+            subquadSizeWorld = quadSizeWorld / 2f;
             LOGGER.warning("ViewDistanceSettings null, using defaults");
         }
     }
@@ -282,7 +329,15 @@ public class WorldMapState extends BaseAppState implements ActionListener, Analo
     }
 
     // -------------------------------------------------------------------------
-    // World → screen with calibration offsets
+    // World → screen.
+    //
+    // TRUE compass convention (probe-verified, see class javadoc):
+    //   North = world -Z, South = world +Z, East = world +X, West = world -X.
+    // North-up / East-right map:
+    //   screenX: world +X grows RIGHTWARD (East right), plain axis:
+    //              screenX = (absoluteSubX - panX) * subquadWidth
+    //   screenY: world +Z grows DOWNWARD (North = -Z at the top), inverted
+    //            axis:  screenY = (panY - absoluteSubZ) * subquadHeight
     // -------------------------------------------------------------------------
     private Vector2f worldToScreen(Vector3f worldPos) {
         float worldX = worldPos.x;
@@ -299,13 +354,13 @@ public class WorldMapState extends BaseAppState implements ActionListener, Analo
         float absoluteSubZ = quadZ * 2 + subZf + OFFSET_Y_SUBQUADS;
 
         float screenX = (absoluteSubX - panX) * subquadWidth;
-        float screenY = (absoluteSubZ - panY) * subquadHeight;
+        float screenY = (panY - absoluteSubZ) * subquadHeight;
 
         return new Vector2f(screenX, screenY);
     }
 
-    private float getAngleFromNorth(Vector3f forward) {
-        return FastMath.atan2(forward.x, -forward.z);
+    private static float getAngleFromNorth(Vector3f forward) {
+        return FastMath.atan2(forward.x, forward.z);
     }
 
     private void centerMapOnPlayer() {
@@ -328,7 +383,8 @@ public class WorldMapState extends BaseAppState implements ActionListener, Analo
 
         // screenX = (absoluteSubX - panX) * subquadWidth  -> solve for panX
         float panX_new = absoluteSubX - (centerScreenX / subquadWidth);
-        float panY_new = absoluteSubZ - (centerScreenY / subquadHeight);
+        // screenY = (panY - absoluteSubZ) * subquadHeight -> solve for panY
+        float panY_new = absoluteSubZ + (centerScreenY / subquadHeight);
 
         // Apply directly
         panX = panX_new;
@@ -354,6 +410,15 @@ public class WorldMapState extends BaseAppState implements ActionListener, Analo
         float worldMapY = mapMargin + screenPos.y;
         playerMarkerNode.setLocalTranslation(worldMapX, worldMapY, 2);
 
+        // Arrow direction. TRUE convention (see class javadoc): North = -Z,
+        // East = +X. On this map the screen-space direction of a world
+        // forward vector (f.x, f.z) is (f.x, -f.z): screen right = world +X
+        // (East), screen up = world -Z (North). The triangle tip (0, +1)
+        // rotated by theta points to (-sin(theta), cos(theta)), which is
+        // parallel to (f.x, -f.z) exactly when theta = atan2(-f.x, -f.z):
+        // facing North (-Z) -> 0 rad (tip up), facing East (+X) -> -PI/2
+        // (tip right), facing South (+Z) -> PI (tip down), facing West (-X)
+        // -> +PI/2 (tip left).
         Vector3f forward = gameLogicCore.getPlayerCharacter().getCharacterControl().getViewDirection();
         float angle = getAngleFromNorth(forward);
         playerMarkerNode.setLocalRotation(com.jme3.math.Quaternion.IDENTITY);
@@ -383,24 +448,41 @@ public class WorldMapState extends BaseAppState implements ActionListener, Analo
         float fractionalPanX = panX - startSubX;
         float fractionalPanY = panY - startSubY;
 
-        float offsetX = -fractionalPanX * subquadWidth;
-        float offsetY = -fractionalPanY * subquadHeight;
-
         TextureCache cache = (TextureCache) TextureCache.getInstance();
 
-        for (int row = -1; row <= 4; row++) {
+        // Plain stacking on BOTH axes (probe-verified orientation): worldSubX
+        // grows rightward (East/+X on the right), worldSubY grows downward on
+        // screen (South/+Z at the bottom, North/-Z at the top).
+        for (int row = -4; row <= 1; row++) {
             for (int col = -1; col <= 4; col++) {
                 int worldSubX = startSubX + col;
                 int worldSubY = startSubY + row;
 
-                int quadX = worldSubX >> 1;
-                int quadY = worldSubY >> 1;
+                // TerrainGrid cell c covers world subquads [2c-2, 2c)
+                // (probe-verified: attachQuadAt places cell (i,j) at
+                // i*(quadSize-1) - quarterSize, so cell (1,1) spans world
+                // [0..cellSize) and cell (0,0) spans [-cellSize..0)). The
+                // base-tile id of a world subquad is therefore
+                // (worldSub >> 1) + 1 - correct WITH the subquadrant size
+                // fixed to cellSize/2 (see the constructor).
+                int quadX = (worldSubX >> 1) + 1;
+                int quadY = (worldSubY >> 1) + 1;
                 int subX = worldSubX & 1;
                 int subY = worldSubY & 1;
 
                 String tileId = String.format("tile_%d_%d_sub_%d_%d", quadX, quadY, subX, subY);
 
                 Quad quadMesh = new Quad(subquadWidth, subquadHeight);
+                // V-flip ONLY: the stored sub-tile texture has Image row 0 =
+                // world -Z (North) edge (pixel-verified against the real GL
+                // capture artifacts) and jME renders Image row 0 at V=0 = the
+                // QUAD BOTTOM - so North would land at the tile's bottom on a
+                // plain quad. Flipping V puts the stored image upright on the
+                // quad: North(-Z) at the top, South(+Z) at the bottom,
+                // West(-X) at the left (U plain), East(+X) at the right -
+                // exactly this map's layout. The OLD code flipped U instead
+                // (the horizontal mirror bug: East left / West right).
+                flipVerticalTexCoords(quadMesh);
                 Geometry geom = new Geometry(tileId, quadMesh);
                 Material mat = new Material(getApplication().getAssetManager(), "Common/MatDefs/Misc/Unshaded.j3md");
 
@@ -414,12 +496,37 @@ public class WorldMapState extends BaseAppState implements ActionListener, Analo
                 }
 
                 geom.setMaterial(mat);
-                float drawX = offsetX + (col * subquadWidth);
-                float drawY = offsetY + (row * subquadHeight);
+                // Plain placement: tile worldSubX = startSubX + col spans
+                // the screen X range [(worldSubX - panX) * w,
+                // (worldSubX - panX + 1) * w] = [(col - fractionalPanX) * w,
+                // (col - fractionalPanX + 1) * w].
+                float drawX = (col - fractionalPanX) * subquadWidth;
+                // Inverted Y axis: tile worldSubY = startSubY + row spans the
+                // screen Y range [(panY - worldSubY - 1) * h,
+                // (panY - worldSubY) * h]; its bottom edge (local y = 0) is
+                // therefore at (fractionalPanY - row - 1) * h.
+                float drawY = (fractionalPanY - row - 1) * subquadHeight;
                 geom.setLocalTranslation(drawX, drawY, 0);
                 mapTilesNode.attachChild(geom);
             }
         }
+    }
+
+    /**
+     * Flips the V texture coordinates of a quad so the stored sub-tile
+     * texture renders upright (Image row 0 = world -Z / North edge at the
+     * QUAD TOP). jME renders an Image's buffer row 0 at V=0 = the quad
+     * bottom; the stored capture textures carry world -Z (North) in row
+     * 0 (pixel-verified against the real GL capture artifacts), so without
+     * this flip every tile would display South-up.
+     */
+    private static void flipVerticalTexCoords(Quad quadMesh) {
+        VertexBuffer texCoords = quadMesh.getBuffer(VertexBuffer.Type.TexCoord);
+        FloatBuffer coords = (FloatBuffer) texCoords.getData();
+        for (int i = 0; i + 1 < coords.limit(); i += 2) {
+            coords.put(i + 1, 1f - coords.get(i + 1));
+        }
+        texCoords.setUpdateNeeded();
     }
 
     @Override
@@ -433,8 +540,12 @@ public class WorldMapState extends BaseAppState implements ActionListener, Analo
     @Override
     public void onAnalog(String name, float value, float tpf) {
         if (!isMapVisible) return;
-        if (name.equals(PAN_UP)) panY += PAN_SPEED * tpf;
-        else if (name.equals(PAN_DOWN)) panY -= PAN_SPEED * tpf;
+        // Map axes (North/-Z up, East/+X right):
+        //   W/S pan the view toward map top/bottom (North = -Z / South = +Z).
+        //   The world subquad shown at the screen center is (panX + 2, panY - 2),
+        //   so view-up means SMALLER panY, view-right means LARGER panX.
+        if (name.equals(PAN_UP)) panY -= PAN_SPEED * tpf;
+        else if (name.equals(PAN_DOWN)) panY += PAN_SPEED * tpf;
         else if (name.equals(PAN_RIGHT)) panX += PAN_SPEED * tpf;
         else if (name.equals(PAN_LEFT)) panX -= PAN_SPEED * tpf;
     }

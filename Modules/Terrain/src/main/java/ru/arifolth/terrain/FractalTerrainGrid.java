@@ -232,6 +232,16 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
         matTerrain.getAdditionalRenderState().setFaceCullMode(RenderState.FaceCullMode.Back);
         terrain.setCullHint(Spatial.CullHint.Dynamic);
 
+        //the world map captures the bare terrain: hand the capturer the
+        //plain HeightBasedTerrain material (green terrain textures are the
+        //map's grass) so it can swap it onto the capture CLONE. With GPU
+        //grass enabled the live terrain keeps rendering through the
+        //GpuGrassMaterial wrapper; with it disabled the tiles carry a clone
+        //of this very material anyway, so nothing changes for the player.
+        if (tileCapturer != null) {
+            tileCapturer.setBareTerrainMaterial(matTerrain);
+        }
+
         return terrain;
     }
 
@@ -285,9 +295,7 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
                 } finally {
                     if (tileCapturer != null) {
                         String baseTileId = generateBaseTileId(cell);
-                        app.getThrottledQueue().enqueue(() -> {
-                            tileCapturer.syncCaptureTileTextures(quad, baseTileId);
-                        });
+                        tileCapturer.syncCaptureTileTextures(quad, baseTileId);
                     }
                 }
             }
@@ -523,6 +531,12 @@ public class FractalTerrainGrid implements FractalTerrainGridInterface {
 
     private void processPendingTileCaptures() {
         if (tileCapturer != null) {
+            //the world map must capture the bare terrain - no grass blades.
+            //This happens WITHOUT any global grass on/off switching: the
+            //capturer swaps the plain HeightBasedTerrain material onto its
+            //isolated CLONE of the tile (see TileTextureCapturer
+            //setBareTerrainMaterial / applyBareTerrainMaterial), so the
+            //live grass shader state and the player camera are untouched.
             tileCapturer.processPendingSubTileCaptures();  // Process one queued tile per frame
         }
     }
