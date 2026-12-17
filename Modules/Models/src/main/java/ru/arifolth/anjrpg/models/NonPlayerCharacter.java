@@ -38,6 +38,10 @@ import java.util.logging.Logger;
 
 public class NonPlayerCharacter extends PlayerCharacter {
     final private static Logger LOGGER = Logger.getLogger(NonPlayerCharacter.class.getName());
+    public static final String NPC_CHARACTER_MODEL = "Models/Characters/skeleton/Meshy_AI_skeleton_warrior_remesh_10k_20261216_animate(1).j3o";
+    public static final String SHIELD_MODEL = "Models/Characters/skeleton/Meshy_AI_rusty_battered_shield_lowpoly_3k_20261209_texture_remesh_tri(1).j3o";
+    public static final String SWORD_MODEL = "Models/Characters/skeleton/Meshy_AI_rusty_kilij_saber_lowpoly_3k_20261209_texture_remesh_tri(1).j3o";
+
     protected float firingRange;
     protected float walkingRange;
     protected float walkSpeed;

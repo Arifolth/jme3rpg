@@ -22,8 +22,6 @@ import com.jme3.anim.AnimComposer;
 import com.jme3.anim.SkinningControl;
 import com.jme3.audio.AudioNode;
 import com.jme3.bounding.BoundingBox;
-import com.jme3.math.FastMath;
-import com.jme3.math.Quaternion;
 import com.jme3.renderer.queue.RenderQueue;
 import com.jme3.scene.Node;
 import com.jme3.scene.Spatial;
@@ -34,16 +32,18 @@ import com.jme3.system.AppSettings;
 import ru.arifolth.anjrpg.interfaces.Constants;
 import ru.arifolth.anjrpg.interfaces.Debug;
 import ru.arifolth.anjrpg.interfaces.SoundTypeEnum;
+import ru.arifolth.anjrpg.models.adapters.EquipmentSlot;
+import ru.arifolth.anjrpg.models.adapters.ModelAdapter;
+import ru.arifolth.anjrpg.models.adapters.ModelAdapters;
 
 import java.util.logging.Logger;
 
 /*
- *  Character model: Meshy knight with sword and shield (Mixamo rig, GLB).
- *
- *  Joints: mixamorig:Hips, mixamorig:Spine, ... mixamorig:RightHand, etc.
- *  The sword is attached to the right hand joint and the shield to the left
- *  forearm joint with the offsets that were tuned in TestGltfLoading
- *  (GameClient tests) - the attachment nodes live inside the scaled model
+ *  Character model: Meshy humanoid bodies (Mixamo rig, GLB) with sword and
+ *  shield. All attachment tuning (which joint an item hangs on and with
+ *  which offset/rotation/scale) lives in the per-model adapter, see
+ *  ModelAdapters - the values were tuned per family in TestGltfLoading
+ *  (GameClient tests); the attachment nodes live inside the scaled model
  *  space, so weapons keep their relative position/size automatically.
  */
 public abstract class AnimatedCharacter extends BaseCharacter {
@@ -59,6 +59,11 @@ public abstract class AnimatedCharacter extends BaseCharacter {
     protected String model;
     protected String swordModel = SWORD_MODEL;
     protected String shieldModel = SHIELD_MODEL;
+    // the per-model adapter of THIS body: joint names + attachment tuning
+    // of every equipment slot (sword, shield, later scabbard/two-handed
+    // sword/axe ...), resolved from the model path at init - see
+    // ModelAdapters and resolveModelAdapter()
+    protected ModelAdapter modelAdapter;
     private AnimComposer animComposer;
     // protected (not private) so test rigs (see VerifyRagdoll) can build
     // the model synthetically instead of loading it from an asset
@@ -76,6 +81,10 @@ public abstract class AnimatedCharacter extends BaseCharacter {
     protected Spatial skinningSpatial;
 
     protected void initializeCharacterModel() {
+        // resolve the per-model adapter first: the weapon binding below (and
+        // the tunable per-model settings) hang off it
+        modelAdapter = resolveModelAdapter();
+
         // GLTF loader - the same way as validated in TestGltfLoading
         characterModel = gameLogicCore.getAssetManager().loadModel(new GltfModelKey(model));
         characterModel.setShadowMode(RenderQueue.ShadowMode.CastAndReceive);
@@ -131,57 +140,59 @@ public abstract class AnimatedCharacter extends BaseCharacter {
     }
 
     /**
-     * Attach sword and shield to the armature joints with the offsets tuned
-     * in TestGltfLoading. The attachment nodes are children of the joints,
-     * so the weapons follow the hand/forearm motion during animations.
+     * The adapter of this character's model family: which joints equipment
+     * binds to and with which transforms (ModelAdapters picks it from the
+     * model path - the player's knight body the knight adapter, an NPC
+     * template with a skeleton-warrior body the skeleton adapter). A
+     * character class that must pin one specific adapter overrides this.
+     */
+    protected ModelAdapter resolveModelAdapter() {
+        return ModelAdapters.forModel(model);
+    }
+
+    /**
+     * Attaches sword and shield to the armature joints through the
+     * per-model adapter (the offsets are tuned per family in
+     * TestGltfLoading and live in the adapters, overridable from
+     * assets/Anim/masks/<model>.properties). The attachment nodes are
+     * children of the joints, so the weapons follow the hand/forearm
+     * motion during animations.
      */
     private void attachWeapons() {
         if (null == skinningControl) {
             return;
         }
 
-        attachSword();
-        attachShield();
+        swordAttachment = bindEquipment(EquipmentSlot.SWORD, swordModel);
+        shieldAttachment = bindEquipment(EquipmentSlot.SHIELD, shieldModel);
     }
 
-    private void attachSword() {
-        if (swordModel == null) {
-            return;
+    /**
+     * Loads one equipment item and binds it to its slot through the
+     * per-model adapter - the single call that used to be the hardcoded
+     * attachSword/attachShield of the knight.
+     *
+     * @param slot           the equipment slot (SWORD, SHIELD, later
+     *                       scabbard/two-handed/axe ...)
+     * @param equipmentModel the item model path (null leaves that hand
+     *                       empty)
+     * @return the offset node hanging on the joint (kept for the death
+     *         ragdoll, see RagdollController), or null when unbound
+     */
+    protected Spatial bindEquipment(EquipmentSlot slot, String equipmentModel) {
+        if (equipmentModel == null || modelAdapter == null) {
+            return null;
         }
 
-        Spatial sword = gameLogicCore.getAssetManager().loadModel(new GltfModelKey(swordModel));
-        sword.setShadowMode(RenderQueue.ShadowMode.CastAndReceive);
+        Spatial item = gameLogicCore.getAssetManager().loadModel(new GltfModelKey(equipmentModel));
+        item.setShadowMode(RenderQueue.ShadowMode.CastAndReceive);
 
-        sword.setLocalRotation(Quaternion.IDENTITY);
-        sword.setLocalTranslation(-0.060f, 0.34f, 0.0125f);
-
-        Node swordOffset = new Node("SwordOffset");
-        swordOffset.setLocalRotation(new Quaternion().fromAngles(0f, -0.75f, -FastMath.HALF_PI));
-        swordOffset.attachChild(sword);
-
-        skinningControl.getAttachmentsNode(AnimConstants.RIGHT_HAND_JOINT).attachChild(swordOffset);
-        swordAttachment = swordOffset;
-    }
-
-    private void attachShield() {
-        if (shieldModel == null) {
-            return;
+        Node offset = modelAdapter.attach(skinningControl, slot, item, model);
+        if (offset == null) {
+            LOGGER.warning("Could not bind " + slot + " of " + model
+                    + " (the model adapter has no attachment for it)");
         }
-
-        Spatial shield = gameLogicCore.getAssetManager().loadModel(new GltfModelKey(shieldModel));
-        shield.setShadowMode(RenderQueue.ShadowMode.CastAndReceive);
-
-        // relative size of the shield as tuned in the standalone test
-        shield.scale(0.6f);
-        shield.setLocalRotation(Quaternion.IDENTITY);
-        shield.setLocalTranslation(-0.05f, -0.15f, 0.05f);
-
-        Node shieldOffset = new Node("ShieldOffset");
-        shieldOffset.setLocalRotation(new Quaternion().fromAngles(-FastMath.PI, 0f, 0f));
-        shieldOffset.attachChild(shield);
-
-        skinningControl.getAttachmentsNode(AnimConstants.LEFT_FOREARM_JOINT).attachChild(shieldOffset);
-        shieldAttachment = shieldOffset;
+        return offset;
     }
 
     @Override

@@ -24,7 +24,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -37,7 +40,12 @@ import java.util.logging.Logger;
  * values are logged at startup.
  *
  * <p>A per-model override file {@code assets/Anim/masks/<model>.properties}
- * (forceUpper / forceLower) is merged on top, per spec section 3.2.6.
+ * is merged on top, per spec section 3.2.6: mask overrides (forceUpper /
+ * forceLower), but also any OTHER tuning key of the global file (clip
+ * mappings of that model, fades, upper.mask ...) and the equipment
+ * attachment keys ({@code attach.*}, read by the model adapters) - so ONE
+ * file per model carries all of its model-specific settings. See
+ * {@link #loadModelProperties(String)}.
  */
 public final class AnimationTuning {
     private static final Logger LOGGER = Logger.getLogger(AnimationTuning.class.getName());
@@ -50,6 +58,9 @@ public final class AnimationTuning {
 
     /** Cached global tuning: the file is read once per process. */
     private static volatile AnimationTuning cached;
+
+    /** Cached per-model settings files (loadModelProperties), by model path. */
+    private static final Map<String, Optional<Properties>> MODEL_PROPERTIES_CACHE = new ConcurrentHashMap<>();
 
     // Logical clip slots
     public static final String CLIP_IDLE = "idle";
@@ -127,15 +138,71 @@ public final class AnimationTuning {
     }
 
     /**
-     * Merges a per-model mask override file on top of the global values, if
-     * such a file exists ({@code assets/Anim/masks/<modelName>.properties},
-     * with or without the model file extension).
+     * Loads the per-model settings file of a model: the first match of
+     * {@code assets/Anim/masks/<name>.properties} for the model file name
+     * (full base name, then shorter prefixes, then the individual words of
+     * the name - see {@link #maskFileCandidates(String)}). The file carries
+     * anything model-specific: animation overrides (mask.forceUpper,
+     * clip.*, fades ...) merged over the global tuning by
+     * {@link #applyModelOverrides(String)}, AND equipment attachment
+     * settings ({@code attach.<slot>.joint / .translation /
+     * .offsetRotation / .scale}) read by the model adapters.
      *
-     * @param modelName the model file name (e.g. the GLB path or base name)
+     * <p>Cached per model path. Returns null when no file matches - callers
+     * fall back to their built-in values.
+     *
+     * @param modelPath the model asset path (may be null)
+     * @return the model's properties or null
      */
-    public void applyModelOverrides(String modelName) {
+    public static Properties loadModelProperties(String modelPath) {
+        if (modelPath == null || modelPath.isEmpty()) {
+            return null;
+        }
+        Optional<Properties> cached = MODEL_PROPERTIES_CACHE.get(modelPath);
+        if (cached != null) {
+            return cached.orElse(null);
+        }
+        Properties loaded = loadModelPropertiesUncached(modelPath);
+        // negative lookups are cached too (Optional.empty) so unknown models
+        // don't rescan the classpath on every character spawn
+        MODEL_PROPERTIES_CACHE.put(modelPath, Optional.ofNullable(loaded));
+        return loaded;
+    }
+
+    private static Properties loadModelPropertiesUncached(String modelPath) {
+        for (String candidate : maskFileCandidates(modelPath)) {
+            String resource = MASK_RESOURCE_FOLDER + candidate + ".properties";
+            InputStream is = AnimationTuning.class.getClassLoader().getResourceAsStream(resource);
+            if (is == null) {
+                continue;
+            }
+            try (InputStream in = is) {
+                Properties properties = new Properties();
+                properties.load(in);
+                LOGGER.log(Level.INFO, "Loaded per-model settings from {0}", resource);
+                return properties;
+            } catch (IOException e) {
+                LOGGER.log(Level.WARNING, "Could not read " + resource, e);
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The per-model settings file candidates of a model name, most specific
+     * first: the full base name (extension stripped), then progressively
+     * shorter word prefixes ("Meshy_AI_stechhelm_knight_remesh_..._202" ->
+     * ... -> "Meshy_AI_stechhelm_knight"), then the individual words - so
+     * a short hand-written file like "knight.properties" or
+     * "skeleton.properties" is found too.
+     *
+     * @param modelName the model file name or path (may be null)
+     * @return the candidate base names, never null
+     */
+    public static List<String> maskFileCandidates(String modelName) {
         if (modelName == null || modelName.isEmpty()) {
-            return;
+            return Collections.emptyList();
         }
         String base = modelName;
         int slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
@@ -146,10 +213,6 @@ public final class AnimationTuning {
         if (dot > 0) {
             base = base.substring(0, dot);
         }
-        // Try the full base name first, then progressively shorter word
-        // prefixes ("Meshy_AI_stechhelm_knight_remesh_..._202" -> ... ->
-        // "Meshy_AI_stechhelm_knight"), then the individual words, so a
-        // short hand-written file like "knight.properties" is found too.
         List<String> candidates = new ArrayList<>();
         candidates.add(base);
         String[] words = base.split("[_\\-]");
@@ -170,18 +233,24 @@ public final class AnimationTuning {
                 candidates.add(word);
             }
         }
-        for (String candidate : candidates) {
-            String resource = MASK_RESOURCE_FOLDER + candidate + ".properties";
-            InputStream is = AnimationTuning.class.getClassLoader().getResourceAsStream(resource);
-            if (is != null) {
-                try (InputStream in = is) {
-                    values.load(in);
-                    LOGGER.log(Level.INFO, "Applied animation mask overrides from {0}", resource);
-                } catch (IOException e) {
-                    LOGGER.log(Level.WARNING, "Could not read " + resource, e);
-                }
-                return;
-            }
+        return candidates;
+    }
+
+    /**
+     * Merges a per-model settings file on top of the global values, if
+     * such a file exists ({@code assets/Anim/masks/<modelName>.properties},
+     * with or without the model file extension) - mask overrides and every
+     * other tuning key the file carries (see {@link #loadModelProperties}).
+     *
+     * @param modelName the model file name (e.g. the GLB path or base name)
+     */
+    public void applyModelOverrides(String modelName) {
+        if (modelName == null || modelName.isEmpty()) {
+            return;
+        }
+        Properties overrides = loadModelProperties(modelName);
+        if (overrides != null && !overrides.isEmpty()) {
+            values.putAll(overrides);
         }
     }
 

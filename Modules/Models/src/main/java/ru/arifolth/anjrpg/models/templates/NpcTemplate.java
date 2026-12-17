@@ -21,6 +21,7 @@ package ru.arifolth.anjrpg.models.templates;
 import ru.arifolth.anjrpg.interfaces.Constants;
 import ru.arifolth.anjrpg.interfaces.stats.CharacterStats;
 import ru.arifolth.anjrpg.models.AnimatedCharacter;
+import ru.arifolth.anjrpg.models.NonPlayerCharacter;
 import ru.arifolth.anjrpg.models.PlayerCharacter;
 
 /**
@@ -42,9 +43,9 @@ public enum NpcTemplate {
     // player's body and weapon models, exactly like the single test NPC
     // it replaces.
     REGULAR(
-            PlayerCharacter.PLAYER_CHARACTER_MODEL,
-            AnimatedCharacter.SWORD_MODEL,
-            AnimatedCharacter.SHIELD_MODEL,
+            NonPlayerCharacter.NPC_CHARACTER_MODEL,
+            NonPlayerCharacter.SWORD_MODEL,
+            NonPlayerCharacter.SHIELD_MODEL,
             Constants.MAXIMUM_HEALTH, Constants.MAXIMUM_MANA, Constants.MAXIMUM_STAMINA,
             Constants.DAMAGE,
             Constants.FIRING_RANGE, Constants.WALKING_RANGE, Constants.WALK_SPEED,
